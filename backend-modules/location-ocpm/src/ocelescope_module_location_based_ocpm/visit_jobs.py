@@ -49,6 +49,7 @@ from ocelescope_module_location_based_ocpm.visit_mapping.pipeline import (
 from ocelescope_module_location_based_ocpm.visit_mapping.strategies import (
     StrategyLike,
     cost_optimal,
+    no_vehicle_absorption,
 )
 from ocelescope_module_location_based_ocpm.visits import columns as v
 from ocelescope_module_location_based_ocpm.visits.pipeline import (
@@ -87,11 +88,18 @@ class VisitInputs:
 
 
 def strategy_of(settings: VisitSettings) -> StrategyLike:
-    """The strategy argument of the settings: "S1" to "S4" as keys, S5 with the settings' λ.
+    """The strategy argument of the settings: S1 to S3 as keys, S5 with the settings' λ, S4 on its base strategy
+    (Nina, 2026-11-29).
 
-    Example: `strategy_of(VisitSettings())` is S5 with λ = 0.75.
+    Example: `strategy_of(VisitSettings())` is "S1"; with strategy S4 and base S5 it is S5 (λ = 0.75) where
+    vehicle-only visits never absorb.
     """
-    return cost_optimal(settings.lam) if settings.strategy == "S5" else settings.strategy
+    def plain(key: str) -> StrategyLike:
+        return cost_optimal(settings.lam) if key == "S5" else key
+
+    if settings.strategy == "S4":
+        return no_vehicle_absorption(plain(settings.base_strategy))
+    return plain(settings.strategy)
 
 
 def visit_inputs(derivation: Derivation, settings: VisitSettings) -> VisitInputs:

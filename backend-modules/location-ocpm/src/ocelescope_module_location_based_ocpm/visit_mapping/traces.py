@@ -80,6 +80,18 @@ class Trace:
         """True if the relation at `position` is at `high_level` (⊥ = ⊥ counts as true)."""
         return self.high_levels[position] == high_level
 
+    def vehicle_only(self, visit: MaximalVisit) -> bool:
+        """True if the maximal visit is a vehicle-only visit: all its own relations (those at its high-level location)
+        are on vehicles (loc ∈ V). A visit to ⊥ is never vehicle-only. Example: a crane visit whose relations are
+        all at the cranes kran_7.0 and kran_10.1 (both in V)."""
+        if visit.high_level is None:
+            return False
+        return all(
+            self.on_vehicle[p]
+            for p in range(visit.first, visit.last + 1)
+            if self.high_levels[p] == visit.high_level
+        )
+
     def located(self, position: int) -> bool:
         """True if the relation at `position` has a location (loc ≠ ⊥)."""
         return self.locations[position] is not None
@@ -159,11 +171,15 @@ def split_traces(
     table = visit_excursions(visit_relations(relations, own_visits))
     for row in table.select(v.VISIT_ID, v.FIRST_POSITION, v.LAST_POSITION).iter_rows():
         found.setdefault(row[0], []).append((row[1] - 1, row[2] - 1))
+    # One row per handling unit with its columns as lists (one aggregation instead of a group loop: the loop took
+    # about 10 s for the 40k handling units of a 1M-relation log).
+    columns = [c.EVENT, c.TIME, location, v.HIGH_LEVEL, ON_VEHICLE, IS_PROCESSING_EVENT, v.VISIT_ID]
+    grouped = relations.sort(c.HU, v.POSITION).group_by(c.HU, maintain_order=True).agg(columns)
+    storage = frozenset(storage_high_levels)
     traces = []
-    for (hu,), part in relations.sort(c.HU, v.POSITION).group_by(
-        c.HU, maintain_order=True
+    for hu, events, times, locations, high_levels, on_vehicle, is_processing, ids in zip(
+        *(grouped[name].to_list() for name in [c.HU, *columns]), strict=True
     ):
-        ids = part[v.VISIT_ID].to_list()
         own = {
             i: MaximalVisit(
                 i,
@@ -177,15 +193,15 @@ def split_traces(
         traces.append(
             Trace(
                 hu=hu,
-                events=part[c.EVENT].to_list(),
-                times=part[c.TIME].to_list(),
-                locations=part[location].to_list(),
-                high_levels=part[v.HIGH_LEVEL].to_list(),
-                on_vehicle=part[ON_VEHICLE].to_list(),
-                is_processing=part[IS_PROCESSING_EVENT].to_list(),
+                events=events,
+                times=times,
+                locations=locations,
+                high_levels=high_levels,
+                on_vehicle=on_vehicle,
+                is_processing=is_processing,
                 maximal=[own[i] for i in ids],
                 visits=own,
-                storage_high_levels=frozenset(storage_high_levels),
+                storage_high_levels=storage,
             )
         )
     return traces

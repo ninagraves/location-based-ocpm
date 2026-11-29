@@ -125,12 +125,14 @@ class VisitTracesRequest(BaseModel):
     Attributes:
         handling_units: The handling units, top to bottom (at most `MAX_TRACE_HANDLING_UNITS`).
         axis: x axis: "trace position", "event order" or "time".
-        show_maximal: Also draw the maximal visits (dashed outlines).
+        show_maximal: Draw the maximal visits (dashed outlines).
+        show_resolved: Draw the resolved visits V_map (filled bars).
     """
 
     handling_units: list[str]
     axis: Axis = "trace position"
     show_maximal: bool = True
+    show_resolved: bool = True
 
 
 class VisitTracesResponse(BaseModel):
@@ -175,5 +177,6 @@ def get_visit_traces(
         list(inputs.processing),
         request.axis,
         request.show_maximal,
+        request.show_resolved,
     )
     return VisitTracesResponse(figure=json.loads(figure.to_json()), notes=notes)

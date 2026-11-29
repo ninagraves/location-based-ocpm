@@ -537,3 +537,47 @@ def test_activity_badges_count_the_events_per_category():
     assert options["pick"].categories == {}
     per_type = {t.object_type: t.categories for t in options["load"].object_types}
     assert per_type == {"pallet": {"to_vehicle": 9}, "truck": {"to_vehicle": 9}}
+
+
+def brute_force_added_thresholds(traces: pl.DataFrame, included: dict[str, list[str]]) -> pl.DataFrame:
+    """`added_activity_thresholds` by definition: per candidate, select it, rank all variants, take its threshold."""
+    from ocelescope_module_location_based_ocpm.dfg import columns as d
+    rows = []
+    for object_type, selected in included.items():
+        own = traces.filter(pl.col("object_type") == object_type)
+        for candidate in sorted(set(own["activity"].to_list()) - set(selected)):
+            having = own.filter(pl.col("activity") == candidate)[d.OBJECT].unique()
+            projected = own.filter(
+                pl.col("activity").is_in(selected) | ((pl.col("activity") == candidate) & pl.col(d.OBJECT).is_in(having.implode()))
+            ).sort(d.OBJECT, d.POSITION)
+            ranking = variant_ranking(object_variants(projected))
+            needed = activity_variant_thresholds(ranking).filter(pl.col("activity") == candidate)
+            rows.append(needed)
+    return pl.concat(rows).sort("object_type", "activity")
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_added_thresholds_agree_with_the_definition_on_random_logs(seed):
+    """The fast `added_activity_thresholds` (2026-11-29) equals selecting each candidate and ranking all variants,
+    also with many ties in counts and first times."""
+    import random
+
+    from ocelescope_module_location_based_ocpm.dfg import columns as d
+    from ocelescope_module_location_based_ocpm.dfg.variants import added_activity_thresholds
+
+    rng = random.Random(seed)
+    activities = list("abcdefg")
+    start = datetime(2026, 1, 1)
+    rows = []
+    for o in range(rng.randint(5, 60)):
+        object_type = rng.choice(["coil", "slab"])
+        first = start + timedelta(hours=rng.randint(0, 3))  # few distinct first times: ties
+        for position in range(rng.randint(1, 6)):
+            rows.append((f"o{o}", object_type, rng.choice(activities), position, first + timedelta(minutes=position)))
+    traces = pl.DataFrame(rows, schema=[d.OBJECT, "object_type", "activity", d.POSITION, "time"], orient="row")
+    included = {"coil": rng.sample(activities, rng.randint(1, 3)), "slab": rng.sample(activities, rng.randint(0, 3))}
+    pairs = pl.DataFrame([(t, a) for t, chosen in included.items() for a in chosen], schema=["object_type", "activity"], orient="row")
+    projected = traces.join(pairs, on=["object_type", "activity"], how="semi").sort(d.OBJECT, d.POSITION)
+    fast = added_activity_thresholds(traces, object_variants(projected), included)
+    expected = brute_force_added_thresholds(traces, included)
+    assert fast.to_dicts() == expected.select(fast.columns).to_dicts()

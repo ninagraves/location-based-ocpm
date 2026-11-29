@@ -23,6 +23,7 @@ const INFO = {
   count: "What κ_max counts: the events of an excursion, or its distinct timestamps (simultaneous events count once).",
   delta: "Δ_max (optional): the longest excursion a visit may absorb in time, in addition to κ_max. Off = no limit.",
   strategy: "How overlapping maximal visits are resolved into the final visits V_map.",
+  base: "S4 never lets a vehicle-only visit (all its relations on vehicles) absorb an excursion; every other decision is taken by this base strategy.",
   lam: "λ of S5: weight of a non-conforming relation against one more visit (cost = visits + λ · non-conforming relations). Higher λ = cut more often.",
 };
 
@@ -31,9 +32,12 @@ const STRATEGIES = [
   { value: "S1", label: "S1 earlier wins (absorb always)" },
   { value: "S2", label: "S2 absorb never" },
   { value: "S3", label: "S3 vehicle-only absorb" },
-  { value: "S4", label: "S4 later wins" },
+  { value: "S4", label: "S4 no vehicle absorption (+ base)" },
   { value: "S5", label: "S5 cost-optimal (λ)" },
 ];
+
+/** The base strategies of S4 (every strategy but S4). */
+const BASE_STRATEGIES = STRATEGIES.filter((s) => s.value !== "S4");
 
 /** Units of Δ_max. */
 const UNITS = ["s", "min", "h", "d"];
@@ -184,12 +188,28 @@ const VisitRow = ({
           size="xs"
           w={220}
           data={STRATEGIES}
-          value={visits.strategy ?? "S5"}
+          value={visits.strategy ?? "S1"}
           allowDeselect={false}
           disabled={disabled}
           onChange={(v) => v && change({ strategy: v as SettingsUpdate["strategy"] })}
         />
-        {(visits.strategy ?? "S5") === "S5" && (
+        {visits.strategy === "S4" && (
+          <Tooltip label={INFO.base} multiline w={320} withArrow>
+            <Group gap={4} wrap="nowrap">
+              <Text size="xs" c="dimmed">base</Text>
+              <Select
+                size="xs"
+                w={200}
+                data={BASE_STRATEGIES}
+                value={visits.base_strategy ?? "S1"}
+                allowDeselect={false}
+                disabled={disabled}
+                onChange={(v) => v && change({ base_strategy: v as SettingsUpdate["base_strategy"] })}
+              />
+            </Group>
+          </Tooltip>
+        )}
+        {(visits.strategy === "S5" || (visits.strategy === "S4" && visits.base_strategy === "S5")) && (
           <Tooltip label={INFO.lam} multiline w={320} withArrow>
             <Group gap={4} wrap="nowrap">
               <Text size="xs" c="dimmed">λ</Text>

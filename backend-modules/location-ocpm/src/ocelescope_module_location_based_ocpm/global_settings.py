@@ -10,7 +10,7 @@ are not part of the configuration; a new log starts with the defaults):
 - **Visits** (`VisitSettings`, Getting Visits): the high-level location function of the visits (the provided one,
   default if high-level locations are configured, or the identity on ℓ), κ_max (default 2) and whether it counts
   events or distinct timestamps, the optional maximum excursion duration Δ_max (default none) and the mapping
-  strategy (default S5 with λ = 0.75). Changing them does not derive the log again; the visits are computed in the
+  strategy (default S1, Nina 2026-11-29, before S5; λ = 0.75 for S5; S4 with a base strategy, default S1). Changing them does not derive the log again; the visits are computed in the
   background (`visit_jobs.py`).
 
 Every content route reads the derivation of the *effective* configuration (`effective_config`): the applied
@@ -41,13 +41,17 @@ LocationMode = Literal["low", "high"]
 VisitHighLevel = Literal["provided", "identity"]
 #: Mapping strategies offered in the bar (`visit_mapping.strategies.STRATEGIES`).
 StrategyKey = Literal["S1", "S2", "S3", "S4", "S5"]
+#: Base strategies of S4 (every strategy but S4; `visit_mapping.strategies.no_vehicle_absorption`).
+BaseStrategyKey = Literal["S1", "S2", "S3", "S5"]
 #: Units of the maximum excursion duration.
 DurationUnit = Literal["s", "min", "h", "d"]
 #: Seconds per unit.
 UNIT_SECONDS: dict[str, int] = {"s": 1, "min": 60, "h": 3600, "d": 86400}
 #: Defaults of the visit settings (Nina, 2026-11-29, Getting Visits).
 DEFAULT_KAPPA = 2
-DEFAULT_STRATEGY: StrategyKey = "S5"
+#: Default strategy S1 (Nina, 2026-11-29: S1 at first; before S5): also the fastest on large logs.
+DEFAULT_STRATEGY: StrategyKey = "S1"
+DEFAULT_BASE_STRATEGY: BaseStrategyKey = "S1"
 DEFAULT_LAMBDA = 0.75
 
 
@@ -86,7 +90,8 @@ class VisitSettings(BaseModel):
         count_timestamps: κ counts the distinct timestamps of an excursion instead of its events (DD-V1).
         max_excursion: Δ_max (off by default).
         strategy: Mapping strategy S1 to S5.
-        lam: λ of S5 (ignored by the other strategies).
+        base_strategy: The strategy S4 leaves the non-vehicle decisions to (S1, S2, S3 or S5; ignored otherwise).
+        lam: λ of S5 (also when S5 is the base of S4; ignored otherwise).
     """
 
     location_mode: LocationMode = "low"
@@ -95,6 +100,7 @@ class VisitSettings(BaseModel):
     count_timestamps: bool = False
     max_excursion: ExcursionDuration = Field(default_factory=ExcursionDuration)
     strategy: StrategyKey = DEFAULT_STRATEGY
+    base_strategy: BaseStrategyKey = DEFAULT_BASE_STRATEGY
     lam: float = Field(DEFAULT_LAMBDA, ge=0)
 
 
@@ -111,6 +117,7 @@ class GlobalSettings(BaseModel):
         count_timestamps: κ counts distinct timestamps instead of events.
         max_excursion: Δ_max of the visits.
         strategy: Mapping strategy.
+        base_strategy: Base strategy of S4.
         lam: λ of S5.
     """
 
@@ -122,6 +129,7 @@ class GlobalSettings(BaseModel):
     count_timestamps: bool = False
     max_excursion: ExcursionDuration = Field(default_factory=ExcursionDuration)
     strategy: StrategyKey = DEFAULT_STRATEGY
+    base_strategy: BaseStrategyKey = DEFAULT_BASE_STRATEGY
     lam: float = Field(DEFAULT_LAMBDA, ge=0)
 
 
@@ -157,6 +165,7 @@ class SettingsUpdate(BaseModel):
         count_timestamps: New "κ counts timestamps".
         max_excursion: New Δ_max (the whole object: switch, number, unit).
         strategy: New mapping strategy.
+        base_strategy: New base strategy of S4.
         lam: New λ of S5.
     """
 
@@ -168,6 +177,7 @@ class SettingsUpdate(BaseModel):
     count_timestamps: bool | None = None
     max_excursion: ExcursionDuration | None = None
     strategy: StrategyKey | None = None
+    base_strategy: BaseStrategyKey | None = None
     lam: float | None = Field(None, ge=0)
 
     def changes_derivation(self) -> bool:
@@ -244,6 +254,7 @@ def visit_settings(config: DerivationConfig, settings: GlobalSettings | None) ->
         count_timestamps=settings.count_timestamps,
         max_excursion=settings.max_excursion,
         strategy=settings.strategy,
+        base_strategy=settings.base_strategy,
         lam=settings.lam,
     )
 

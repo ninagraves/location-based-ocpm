@@ -1,6 +1,6 @@
 """Location graph (`location_graph/`, `location_graph_routes.py`) and the location DFG of the DFG page
 (`dfg/location_runs.py`), on the running example with its configuration file and the default visit settings
-(ℓ = loc, provided agg, κ_max = 2, S5 with λ = 0.75).
+(ℓ = loc, provided agg, κ_max = 2, S1).
 
 V_map: c1 ⟨A (e3–e11, excursion ⟨e7, e8⟩), T⟩; c2 ⟨A (excursion ⟨e8⟩), B⟩; c3 ⟨T, B⟩; c4 ⟨B⟩; c5 ⟨⊥⟩; s1 ⟨A⟩.
 """

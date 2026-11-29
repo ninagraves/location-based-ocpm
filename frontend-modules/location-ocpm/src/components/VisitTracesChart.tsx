@@ -13,12 +13,14 @@ import { plotConfig, ThemedPlot } from "./plots";
 /** Settings of the visit traces (kept per log). */
 export type VisitTracesSettings = {
   axis: VisitTracesRequestAxis;
-  /** Also draw the maximal visits (dashed outlines). */
+  /** Draw the maximal visits (dashed outlines). */
   showMaximal: boolean;
+  /** Draw the resolved visits V_map (filled bars); older stored settings lack it (= shown). */
+  showResolved?: boolean;
 };
 
 /** Defaults: one column per trace position, maximal visits shown. */
-export const DEFAULT_VISIT_TRACES: VisitTracesSettings = { axis: "trace position", showMaximal: true };
+export const DEFAULT_VISIT_TRACES: VisitTracesSettings = { axis: "trace position", showMaximal: true, showResolved: true };
 
 /** The legend, in grey above the chart. */
 const Legend = () => (
@@ -29,7 +31,7 @@ const Legend = () => (
   </Text>
 );
 
-/** The settings row: x axis and whether to draw the maximal visits. */
+/** The settings row: x axis and which visits to draw (maximal, resolved; Nina, 2026-11-29). */
 export const VisitTracesSettingsRow = ({ settings, onChange }: { settings: VisitTracesSettings; onChange: (s: VisitTracesSettings) => void }) => (
   <Group gap="md">
     <SegmentedControl
@@ -39,6 +41,12 @@ export const VisitTracesSettingsRow = ({ settings, onChange }: { settings: Visit
       onChange={(v) => onChange({ ...settings, axis: v as VisitTracesRequestAxis })}
     />
     <Checkbox size="xs" label="Maximal visits" checked={settings.showMaximal} onChange={(e) => onChange({ ...settings, showMaximal: e.currentTarget.checked })} />
+    <Checkbox
+      size="xs"
+      label="Resolved visits"
+      checked={settings.showResolved ?? true}
+      onChange={(e) => onChange({ ...settings, showResolved: e.currentTarget.checked })}
+    />
   </Group>
 );
 
@@ -53,7 +61,7 @@ export const VisitTracesChart = ({ ocelId, handlingUnits, settings }: { ocelId: 
   const { data: status } = useVisitStatus(ocelId);
   const ready = status?.state === "ready";
   const request = useMemo(
-    () => ({ handling_units: handlingUnits, axis: settings.axis, show_maximal: settings.showMaximal }),
+    () => ({ handling_units: handlingUnits, axis: settings.axis, show_maximal: settings.showMaximal, show_resolved: settings.showResolved ?? true }),
     [handlingUnits, settings],
   );
   const { data, error, isFetching } = useQuery({

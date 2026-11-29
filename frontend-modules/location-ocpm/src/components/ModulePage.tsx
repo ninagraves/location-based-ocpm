@@ -1,6 +1,6 @@
 // The frame of every page of the module: title, the configuration (Configuration page only), the settings bar
 // (every page), then the page's content. Documented in docs/pages/configuration.md and docs/pages/settings-bar.md.
-import { Alert, Button, Card, Group, Loader, Stack, Text, Title } from "@mantine/core";
+import { Alert, Box, Button, Card, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { getModuleRoute, useCurrentOcel } from "@ocelescope/core";
 import { DownloadIcon, SettingsIcon } from "lucide-react";
 import { useRouter } from "next/router";
@@ -193,7 +193,21 @@ export const ModulePage = ({
         <Versions />
       </Group>
       {header}
-      {ocelId && config && !editing && <SettingsBar ocelId={ocelId} />}
+      {ocelId && config && !editing && (
+        // Fixed at the top while the page scrolls (Nina, 2026-11-29), below the app's header if it has one.
+        <Box
+          style={{
+            position: "sticky",
+            top: "var(--app-shell-header-offset, 0px)",
+            zIndex: 150,
+            background: "var(--mantine-color-body)",
+            paddingBlock: 4,
+            marginBlock: -4,
+          }}
+        >
+          <SettingsBar ocelId={ocelId} />
+        </Box>
+      )}
       {ocelId && config && !editing && children({ ocelId, config })}
     </Stack>
   );

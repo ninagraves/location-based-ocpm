@@ -2,7 +2,7 @@
 profile and the visit routes (`visit_routes.py`).
 
 Running example with its configuration file (`data/running_example/configuration.json`): A1, A2 -> A; B1 -> B;
-T unmapped vehicle; defaults ℓ = loc, provided agg, κ_max = 2 (events), no Δ_max, S5 with λ = 0.75.
+T unmapped vehicle; defaults ℓ = loc, provided agg, κ_max = 2 (events), no Δ_max, S1 (λ = 0.75 for S5; S4 with base S1).
 """
 
 import pytest
@@ -45,7 +45,7 @@ def test_defaults(context_config):
     settings = visit_settings(context_config, None)
     assert (settings.location_mode, settings.high_level, settings.kappa) == ("low", "provided", 2)
     assert not settings.count_timestamps and settings.max_excursion.limit() is None
-    assert (settings.strategy, settings.lam) == ("S5", 0.75)
+    assert (settings.strategy, settings.base_strategy, settings.lam) == ("S1", "S1", 0.75)  # S1 since 2026-11-29
     assert visit_settings(example_config(), None).high_level == "identity"  # nothing provided
 
 
@@ -75,9 +75,9 @@ def test_changing_visit_settings_recomputes_and_reuses(ocel, session, state, con
     assert result.applied and get_settings("log", state).visits.strategy == "S2"
     s2 = ready(state)
     assert s2 is not first and s2.settings.strategy == "S2"
-    # S2 (cut always) at κ_max = 2 gives more, shorter visits than S5.
+    # S2 (cut always) at κ_max = 2 gives more, shorter visits than S1.
     assert s2.mapping.mapping.height >= first.mapping.mapping.height
-    update_settings("log", SettingsUpdate(strategy="S5"), ocel, session, state)
+    update_settings("log", SettingsUpdate(strategy="S1"), ocel, session, state)
     assert visit_jobs.job_for(state, "log").key == first_key and ready(state) is first  # cached job reused
 
 
@@ -152,3 +152,12 @@ def test_high_level_mode_lifts_vehicles(ocel, session, state, context_config, st
 
 def test_settings_without_configuration():
     assert GlobalSettings().kappa == 2
+
+
+def test_s4_with_a_base_strategy(ocel, session, state, context_config, store):
+    """S4 (Nina, 2026-11-29) takes a base strategy for the decisions that are not about vehicle-only visits."""
+    routes.apply_config("log", context_config, ocel, session, state)
+    update_settings("log", SettingsUpdate(strategy="S4", base_strategy="S5"), ocel, session, state)
+    results = ready(state)
+    assert (results.settings.strategy, results.settings.base_strategy) == ("S4", "S5")
+    assert visit_jobs.strategy_of(results.settings).name.startswith("S4 no vehicle absorption (base: S5")

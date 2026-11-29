@@ -203,6 +203,7 @@ def visit_trace_figure(
     processing: Sequence[str],
     axis: Axis = "trace position",
     show_maximal: bool = True,
+    show_resolved: bool = True,
 ) -> go.Figure:
     """The visit traces of some handling units: per handling unit its relations at ℓ (markers), its high-level
     locations (ribbon), its maximal visits (dashed outlines) and its resolved visits V_map (filled bars).
@@ -218,13 +219,15 @@ def visit_trace_figure(
         storage_units: W on ℓ.
         processing: P (event ids).
         axis: x axis (`visits.trace_figure.Axis`).
-        show_maximal: Also draw the maximal visits.
+        show_maximal: Draw the maximal visits.
+        show_resolved: Draw the resolved visits (Nina, 2026-11-29: both can be hidden; with neither, only the
+            relations and the high-level ribbon are drawn).
 
     Returns:
         go.Figure: The figure.
     """
     rel = relations_for_figure(relations, location, list(handling_units), agg, vehicles, storage_units, axis, processing)
     shown = figure_visits(maximal, resolved, handling_units)
-    if not show_maximal:
-        shown = shown.filter(pl.col("group") == "resolved")
+    groups = [g for g, show in (("maximal", show_maximal), ("resolved", show_resolved)) if show]
+    shown = shown.filter(pl.col("group").is_in(groups))
     return trace_figure(rel, shown, filled_groups=("resolved",), dashed_groups=("maximal",))
