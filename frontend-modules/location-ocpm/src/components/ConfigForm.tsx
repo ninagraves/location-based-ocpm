@@ -548,7 +548,7 @@ export const INFO: Record<string, ReactNode> = {
     <Lines
       lines={[
         "Where the handling units of a movement event are picked up (puloc). Optional.",
-        "Where provided, it is the previous location (ploc) of the event's handling units.",
+        "It is the previous location (ploc) of a handling unit only where the location before the event is unknown; where it differs from a known location before the event, it is not used but flagged (F4 Location gap).",
         "Pickup locations of events that are not movement events are ignored and reported.",
       ]}
     />

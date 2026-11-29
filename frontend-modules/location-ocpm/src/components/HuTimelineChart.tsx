@@ -40,7 +40,7 @@ const Legend = () => (
   <Text fz={11} lh={1.3} c="dimmed">
     Band: upper half the location after each event (loc), lower half its high-level location; hatched: vehicle; empty: not located ·
     ★ processing operation, ● other event, on the band: movement (▲ produced, ▼ consumed, | otherwise; ◇ pickup location differs
-    from the previous location) · colours: green produced, pink consumed, amber both, dark grey neither · dotted line: event shared
+    from the location before it) · colours: green produced, pink consumed, amber both, dark grey neither · dotted line: event shared
     by shown handling units · grey box: same timestamp · line below the band: lifespan
   </Text>
 );

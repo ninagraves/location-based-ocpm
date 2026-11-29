@@ -80,7 +80,7 @@ def test_high_level_columns(with_context):
     """hl^k = agg(loc^k), phl^k = agg(ploc^k); ⊥ stays ⊥."""
     rel = with_context.relations.select(c.EVENT, c.HU, c.loc(3), c.hl(3), c.ploc(3), c.phl(3))
     row = rel.filter((pl.col(c.EVENT) == "e13") & (pl.col(c.HU) == "c1")).row(0, named=True)
-    assert (row[c.loc(3)], row[c.hl(3)], row[c.ploc(3)], row[c.phl(3)]) == ("T", "T", "A1", "A")
+    assert (row[c.loc(3)], row[c.hl(3)], row[c.ploc(3)], row[c.phl(3)]) == ("T", "T", "A2", "A")
     unlocated = rel.filter(pl.col(c.loc(3)).is_null())
     assert unlocated[c.hl(3)].null_count() == unlocated.height == 2
 

@@ -105,13 +105,19 @@ def test_low_band_c1_shows_loc_only(relations):
 
 
 def test_pickup_differs_marks_e13_only(relations):
-    """e13 picks c1 up at A1, but c1 was at A2 after e11: the only pickup disagreement of the example."""
+    """e13 picks c1 up at A1, but c1 was at A2 after e11 (ploc = A2): the only location gap (F4) of the example."""
     rows = (
         relations.filter("pickup_differs")
-        .select("hu", "event", "ploc", "prev_loc")
+        .select("hu", "event", "puloc", "ploc")
         .rows()
     )
     assert rows == [("c1", "e13", "A1", "A2")]
+
+
+def test_pickup_differs_without_puloc_marks_nothing(mapping):
+    """A mapping without the column puloc (e.g. hand-written) gets no pickup markers."""
+    rel = _inputs(EXAMPLE / "inputs", mapping.drop("puloc"), EXAMPLE / "inputs" / "locations.csv")
+    assert not rel["pickup_differs"].any()
 
 
 def test_high_band_merges_and_band_ends_at_consumption(relations):
@@ -242,7 +248,7 @@ def test_figure_draws_bands_markers_and_tie_boxes(edge, axis):
         "C",
         "vehicle",
         "same timestamp",
-        "movement: pickup ≠ previous location",
+        "movement: pickup ≠ location before",
     } <= names
     assert {
         "movement: consumed",

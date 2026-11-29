@@ -99,10 +99,10 @@ def test_high_level_value_stands_for_its_locations(context):
 
 
 def test_grouped_location_options(context):
-    """A with A1, A2 and B with B1; the unmapped T appears once, as a location."""
+    """A with A2, A1 (members by count) and B with B1; the unmapped T appears once, as a location."""
     groups = filter_options(context).high_level_locations
     assert [(g.value, g.count, [m.value for m in g.members]) for g in groups] == [
-        ("[high-level] A", 17, ["A1", "A2"]),
+        ("[high-level] A", 17, ["A2", "A1"]),
         ("[high-level] B", 9, ["B1"]),
     ]
 

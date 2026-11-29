@@ -19,19 +19,20 @@ HERE = Path(__file__).parent
 #: Time 0 of the example; example time t is START + t hours.
 START = datetime(2026, 1, 1, 0, 0)
 
-#: One row per hu-event relation: event, hu, time t, activity, e ∈ M, e ∈ T, loc, ploc (None = ⊥).
+#: One row per hu-event relation: event, hu, time t, activity, e ∈ M, e ∈ T, loc, ploc, puloc (None = ⊥).
+#: ploc follows `derivation.levels.add_ploc`: the location before the event where known, else puloc.
 RELATIONS = [
-    ("x1", "h1", 1, "unload truck", True, False, "Y1", "X1"),
-    ("x2", "h1", 2, "quality check", False, False, "Y1", "Y1"),
-    ("x3", "h1", 3, "charge furnace", True, True, "F", "Y1"),
-    ("x4", "h2", 4, "discharge furnace", True, True, "Y2", None),
-    ("x5", "h2", 5, "label", False, False, "Y2", "Y2"),
-    ("x6", "h2", 5, "rework", False, True, "Y2", "Y2"),
-    ("x7", "h2", 6, "scan", False, False, "Y1", "Y2"),
-    ("x8", "h2", 6, "crane move", True, False, "Y1", "Y3"),
-    ("x9", "h3", 2, "inspect", False, False, None, None),
-    ("x10", "h3", 3, "crane pick", True, False, "C", "Y1"),
-    ("x11", "h3", 4, "crane drop", True, False, "Y2", "C"),
+    ("x1", "h1", 1, "unload truck", True, False, "Y1", "X1", "X1"),
+    ("x2", "h1", 2, "quality check", False, False, "Y1", "Y1", None),
+    ("x3", "h1", 3, "charge furnace", True, True, "F", "Y1", None),
+    ("x4", "h2", 4, "discharge furnace", True, True, "Y2", None, None),
+    ("x5", "h2", 5, "label", False, False, "Y2", "Y2", None),
+    ("x6", "h2", 5, "rework", False, True, "Y2", "Y2", None),
+    ("x7", "h2", 6, "scan", False, False, "Y1", "Y2", None),
+    ("x8", "h2", 6, "crane move", True, False, "Y1", "Y2", "Y3"),
+    ("x9", "h3", 2, "inspect", False, False, None, None, None),
+    ("x10", "h3", 3, "crane pick", True, False, "C", "Y1", "Y1"),
+    ("x11", "h3", 4, "crane drop", True, False, "Y2", "C", None),
 ]
 
 #: Location context: location -> (agg(l) or None = unmapped, l ∈ V).
@@ -65,8 +66,8 @@ def build_tables() -> dict[str, pl.DataFrame]:
     """
     relations = pl.DataFrame(
         [
-            (e, hu, "coil", START + timedelta(hours=t), a, m, tr, loc, ploc)
-            for e, hu, t, a, m, tr, loc, ploc in RELATIONS
+            (e, hu, "coil", START + timedelta(hours=t), a, m, tr, loc, ploc, puloc)
+            for e, hu, t, a, m, tr, loc, ploc, puloc in RELATIONS
         ],
         schema={
             "event": pl.String,
@@ -78,6 +79,7 @@ def build_tables() -> dict[str, pl.DataFrame]:
             "is_transformation": pl.Boolean,
             "loc": pl.String,
             "ploc": pl.String,
+            "puloc": pl.String,
         },
         orient="row",
     ).sort("hu", "time", "event")
