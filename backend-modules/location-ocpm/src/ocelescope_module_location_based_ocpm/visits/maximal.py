@@ -1,8 +1,9 @@
-"""Maximal visits (`overview/concepts/Visit Mappings.md`, "Visits" and "Deriving maximal Visits").
+"""Maximal visits (`overview/concepts/Visits/Deriving Visits.md`, "Visits" and "Deriving maximal Visits").
 
 A visit ν = (hu, hl, σ) is a stay of a handling unit at one high-level location hl ∈ HL_⊥: an infix σ of
-otrace(hu) that starts when hu enters hl, ends with its last event there, and contains no deviating
-infix longer than the excursion tolerance κ(hl) (κ(⊥) = 0).
+otrace(hu) that starts when hu enters hl, ends with its last event there, and contains no excursion
+longer than the excursion tolerance κ(hl) (κ(⊥) = 0) and, optionally and only in addition to κ, no
+excursion at hl ∈ HL that takes longer than Δ_max (`max_excursion_duration`).
 The maximal visits of hu at hl are found without enumerating infixes: take the positions of hu at hl in
 order and cut wherever the gap between two consecutive ones is longer than κ(hl); every piece is one
 maximal visit.
@@ -13,7 +14,7 @@ The steps, each a function of its own (all work on eager and lazy polars frames 
 3. `add_kappa`: κ(hat-hl) of every relation.
 4. `add_gaps`: the gap g_j to the previous relation of hu at the same high-level location (optionally
    without relations on vehicles), and `add_gap_measures`: the number of distinct timestamps and the
-   duration of the deviating infix in between (DD-V1, for the optional further conditions).
+   duration of the excursion in between (DD-V1, for the optional further conditions).
 5. `add_visit_ids`: whether a relation starts a new maximal visit, and the visit it belongs to at its
    own high-level location.
 6. `maximal_visits`: one row per maximal visit (first, last and exit event, duration, ...), via
@@ -71,8 +72,8 @@ def add_kappa(
     Args:
         relations: Relations frame with the column `high_level` (null = ⊥).
         kappa: κ_max ≥ 0, the tolerance of every high-level location; ⊥ always gets 0 (DD-V3). None = no
-            limit on the number of events of a deviating infix (DD-V1: only the other selected conditions
-            apply); κ(⊥) stays 0.
+            limit on the number of events of an excursion (DD-V1); κ(⊥) stays 0. A maximal excursion
+            duration is only allowed with a κ (`check_excursion_limits`).
         high_level: Column of hat-hl.
 
     Returns:
@@ -149,9 +150,9 @@ def add_gaps(
 
 
 def add_gap_measures(relations: Frame, high_level: str = v.HIGH_LEVEL) -> Frame:
-    """Add the number of distinct timestamps and the duration of the deviating infix before every relation.
+    """Add the number of distinct timestamps and the duration of the excursion before every relation.
 
-    The deviating infix before p_j is otrace(hu)[p_{j-1} + 1 : p_j - 1] (all its events are not at hl).
+    The excursion before p_j is otrace(hu)[p_{j-1} + 1 : p_j - 1] (all its events are not at hl).
     - gap_timestamps: its number of distinct timestamps (0 if it is empty);
     - gap_duration: time(e_{p_j}) - time(e_{p_{j-1}+1}), from its first event until the first event back at
       hl (DD-V1: "time of first event until first event back in the visit"); 0 if it is empty.
@@ -196,6 +197,30 @@ def add_gap_measures(relations: Frame, high_level: str = v.HIGH_LEVEL) -> Frame:
     ).drop("_t", "_t_before", "_t_after", "_time_after")
 
 
+def check_excursion_limits(
+    kappa: int | None, max_excursion_duration: timedelta | None
+) -> None:
+    """Check that a maximal excursion duration Δ_max is only used in addition to κ, never instead of it.
+
+    Concept (`overview/concepts/Visits/Deriving Visits.md`, visit condition 3): no excursion has more than
+    κ(hl) events and, for hl ∈ HL, none takes longer than Δ_max (Δ_max = ∞ if not given). The duration is an
+    additional limit only (Nina, 2026-11-29), so it needs a limit on the number of events.
+    Example: kappa=3, max_excursion_duration=timedelta(hours=2) is fine; kappa=None with a duration raises.
+
+    Args:
+        kappa: κ_max, or None for no limit on the number of events.
+        max_excursion_duration: Δ_max, or None for no duration limit.
+
+    Raises:
+        ValueError: If `max_excursion_duration` is given while `kappa` is None.
+    """
+    if max_excursion_duration is not None and kappa is None:
+        raise ValueError(
+            "max_excursion_duration is only an additional limit to kappa, never instead of it: "
+            "set kappa (the maximum number of events of an excursion) as well."
+        )
+
+
 def add_visit_ids(
     relations: Frame,
     high_level: str = v.HIGH_LEVEL,
@@ -205,11 +230,13 @@ def add_visit_ids(
     """Number the maximal visits and assign every relation to the one at its own high-level location.
 
     A relation starts a new maximal visit iff it is the first one of its handling unit at its high-level
-    location (gap null) or the deviating infix before it violates one of the selected conditions (DD-V1;
+    location (gap null) or the excursion before it violates one of the selected conditions (DD-V1;
     all selected conditions must hold, so violating one is enough to cut):
     - more counted events than κ (gap > kappa; no limit if kappa is null);
     - more distinct timestamps than `max_timestamps` (gap_timestamps, `add_gap_measures`);
-    - longer than `max_excursion_duration` (gap_duration, `add_gap_measures`).
+    - longer than `max_excursion_duration` (gap_duration, `add_gap_measures`); only in addition to κ, so
+      the kappa column must not be null at hl ∈ HL when it is given (`check_excursion_limits`, checked by
+      `derive_maximal_visits`).
     At ⊥ the tolerance is always 0 (DD-V3): any relation in between cuts.
     Counting these starts per handling unit and high-level location numbers the visits; the visit ids
     are then numbered 1, 2, ... over all visits, ordered by handling unit and first position.
@@ -222,9 +249,10 @@ def add_visit_ids(
         relations: Output of `add_gaps` with the columns kappa and `high_level` (and of `add_gap_measures`
             if `max_timestamps` or `max_excursion_duration` is given).
         high_level: Column of hat-hl.
-        max_timestamps: Maximum number of distinct timestamps of a deviating infix at hl ∈ HL; None = no
+        max_timestamps: Maximum number of distinct timestamps of an excursion at hl ∈ HL; None = no
             limit.
-        max_excursion_duration: Maximum duration of a deviating infix at hl ∈ HL; None = no limit.
+        max_excursion_duration: Δ_max, the maximum duration of an excursion at hl ∈ HL, only in addition to
+            κ; None = no limit.
 
     Returns:
         Frame: `relations` with the columns starts_visit (bool) and visit_id (Int64).
@@ -444,7 +472,7 @@ def derive_maximal_visits(
             level mapping (`derivation.level_files.load_level_mapping`) or `Derivation.relations`.
         location: Column of the current location loc (null = ⊥), e.g. "loc" or "loc^3".
         agg: Location mapping L -> HL (partial, completed by identity); None = identity.
-        kappa: κ_max, the maximum number of events of a deviating infix at every high-level location
+        kappa: κ_max, the maximum number of events of an excursion at every high-level location
             (κ(⊥) = 0); None = no limit on the number of events (DD-V1).
         vehicles: The set V (only used with `ignore_vehicles`).
         ignore_vehicles: True = relations on a vehicle do not count towards the tolerance (see
@@ -452,14 +480,21 @@ def derive_maximal_visits(
         processing: The processing operations P as event ids, only used to order events with the same
             timestamp (AS4, `add_trace_positions`); None = the transformation events T.
         max_timestamps: Optional further condition (DD-V1): maximum number of distinct timestamps of a
-            deviating infix; None = off.
-        max_excursion_duration: Optional further condition (DD-V1): maximum duration of a deviating infix
-            (first event of the infix until the first event back at hl); None = off.
+            excursion; None = off.
+        max_excursion_duration: Optional further condition Δ_max, only in addition to κ (never with
+            `kappa` None): maximum duration of an excursion ξ = σ[a:b] at hl ∈ HL,
+            Δ(ξ) = time(σ[b+1]) - time(σ[a]) (its first event until the first event back at hl); None = off.
+            Example (`data/mapping_example`, κ = 3, Δ_max = 2 h): b6's visit to A e26-e30 splits into e26 and
+            e30, b1's visit to T e8-e14 into e8 and e13-e14.
 
     Returns:
         tuple[Frame, Frame]: The relations with the columns tie_rank, high_level, position, kappa, gap,
         starts_visit and visit_id; and the maximal visits (see `maximal_visits`).
+
+    Raises:
+        ValueError: If `max_excursion_duration` is given without `kappa` (`check_excursion_limits`).
     """
+    check_excursion_limits(kappa, max_excursion_duration)
     rel = add_trace_positions(relations, processing)
     rel = add_high_level_locations(rel, location, agg)
     rel = add_kappa(rel, kappa)

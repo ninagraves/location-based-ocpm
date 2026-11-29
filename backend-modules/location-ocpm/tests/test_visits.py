@@ -276,9 +276,9 @@ def test_trace_order_uses_processing_input():
 
 
 def test_excursion_measures_and_further_conditions(derivation):
-    """DD-V1: c1's A visit has the deviating infix ⟨e7, e8⟩ (2 events, 2 timestamps, 2 h from e7 to e9).
-    Without a limit on events (kappa=None), it is cut by max_timestamps=1 or max_excursion_duration=1 h,
-    but not by max_excursion_duration=2 h; conditions combine (any violation cuts)."""
+    """DD-V1: c1's A visit has the excursion ⟨e7, e8⟩ (2 events, 2 timestamps, 2 h from e7 to e9).
+    Without a limit on events (kappa=None), it is cut by max_timestamps=1; the duration limit only comes on top
+    of κ: with kappa=2 it is cut by max_excursion_duration=1 h but not by 2 h (any violation cuts)."""
     from datetime import timedelta
 
     rel, _ = derive_maximal_visits(derivation.relations, derivation.loc, CONTEXT.agg, None)
@@ -296,9 +296,21 @@ def test_excursion_measures_and_further_conditions(derivation):
     assert c1_a(kappa=None) == whole
     assert c1_a(kappa=None, max_timestamps=1) == cut
     assert c1_a(kappa=None, max_timestamps=2) == whole
-    assert c1_a(kappa=None, max_excursion_duration=timedelta(hours=1)) == cut
-    assert c1_a(kappa=None, max_excursion_duration=timedelta(hours=2)) == whole
+    assert c1_a(kappa=2) == whole
     assert c1_a(kappa=2, max_excursion_duration=timedelta(hours=1)) == cut
+    assert c1_a(kappa=2, max_excursion_duration=timedelta(hours=2)) == whole
+
+
+@pytest.mark.parametrize("analyse", [False, True], ids=["derive_maximal_visits", "analyse_visits"])
+def test_excursion_duration_needs_kappa(derivation, analyse):
+    """Δ_max is only an additional limit to κ, never instead of it: kappa=None with a duration is rejected."""
+    from datetime import timedelta
+
+    from ocelescope_module_location_based_ocpm.visits.pipeline import analyse_visits
+
+    call = analyse_visits if analyse else derive_maximal_visits
+    with pytest.raises(ValueError, match="only an additional limit to kappa"):
+        call(derivation.relations, derivation.loc, CONTEXT.agg, kappa=None, max_excursion_duration=timedelta(hours=2))
 
 
 def test_bottom_tolerance_stays_zero_without_kappa():

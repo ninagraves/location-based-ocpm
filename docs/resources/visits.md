@@ -6,11 +6,11 @@ Code: `backend-modules/location-ocpm/src/ocelescope_module_location_based_ocpm/v
 Tests: `backend-modules/location-ocpm/tests/test_visits.py` (running example and the edge-case example).
 Built on the visits: properties of visits and visit sets, excursions and RQ4 (`docs/resources/visit-properties.md`), stops, transfers and shifts (`docs/resources/shifts.md`), waiting times (`docs/resources/waiting-times.md`), dwell times and the visit overview (`docs/resources/visit-overview.md`), and disjoint mapping sets (`docs/resources/visit-mapping.md`).
 
-Not implemented (benched or discarded in the concept): cutting visits and excursions (Part B), the general marker/segment version (Part D), and the conditions on the visit itself of DD-V4 (maximum visit duration, maximum number of deviating infixes, maximum time outside, maximum number of other high-level locations; open question to Nina, since cutting by them changes maximality).
+Not implemented (benched or discarded in the concept): cutting visits and excursions (Part B), the general marker/segment version (Part D), and the conditions on the visit itself of DD-V4 (maximum visit duration, maximum number of excursions, maximum time outside, maximum number of other high-level locations; open question to Nina, since cutting by them changes maximality).
 
 ## 1. What it shows
 
-Per handling unit, its **maximal visits**: the stays at one high-level location $hl \in HL_\bot$, allowing excursions (deviating infixes) of at most $\kappa(hl)$ events ($\kappa(\bot) = 0$, DD-V3), optionally also limited in their number of distinct timestamps and in their duration (DD-V1).
+Per handling unit, its **maximal visits**: the stays at one high-level location $hl \in HL_\bot$, allowing excursions of at most $\kappa(hl)$ events ($\kappa(\bot) = 0$, DD-V3), optionally also limited in their number of distinct timestamps and in their duration (DD-V1).
 Each visit has its first, last and exit event, entry and exit time, duration, number of events and relations, and whether it was interrupted (has an excursion).
 Plus a flag: auto-completed locations whose name clashes with a provided high-level location.
 
@@ -23,7 +23,7 @@ Plus a flag: auto-completed locations whose name clashes with a provided high-le
 | High-level locations | `context.py`, `add_high_level_locations` | $\widehat{hl}$ ($agg$ completed by identity) |
 | Tolerance | `maximal.py`, `add_kappa` | $\kappa(\widehat{hl})$: $\kappa_{max}$ (null = no limit), 0 for ⊥ |
 | Gaps | `maximal.py`, `add_gaps` | $g_j = p_j - p_{j-1} - 1$ per (hu, $hl$); with `ignore_vehicles` without relations on vehicles (DD-V2) |
-| Further gap measures | `maximal.py`, `add_gap_measures` | per gap: number of distinct timestamps of the deviating infix (`gap_timestamps`) and its duration $time(\sigma[p_j]) - time(\sigma[p_{j-1}+1])$ (`gap_duration`); both 0 for an empty infix |
+| Further gap measures | `maximal.py`, `add_gap_measures` | per gap: number of distinct timestamps of the excursion (`gap_timestamps`) and its duration $time(\sigma[p_j]) - time(\sigma[p_{j-1}+1])$ (`gap_duration`); both 0 for an empty infix |
 | Visit ids | `maximal.py`, `add_visit_ids` | new visit iff gap null, gap $> \kappa$, or (if set) gap_timestamps $>$ max_timestamps or gap_duration $>$ max_excursion_duration; cumulative sum numbers the visits |
 | Visits | `maximal.py`, `maximal_visits` (intervals per visit id, then `visit_table`) | one row per visit: first, last and exit event, times, duration, counts, interrupted; `visit_table` builds the same table for any visit set |
 | All visit steps | `maximal.py`, `derive_maximal_visits` | relations with visit ids, and the visits |
@@ -39,6 +39,7 @@ Decisions taken in the implementation (from the concept, listed for reference):
 - Events with the same timestamp are ordered by AS4 (Nina, 2026-11-01): movements, then processing operations, then the rest, each group by event id; an event in $M \cap P$ counts as a movement. Timestamps are completion times.
 - If no $P$ is given, $P = T$ (column `is_transformation`); $P$ is only used here for the AS4 order. Use the same $P$ for the waiting times.
 - DD-V1: the three limits (κ, timestamps, duration) can be combined; an excursion has to satisfy all that are set. They are only checked for located gaps; a ⊥ relation always cuts ($\kappa(\bot) = 0$).
+- The duration limit $\Delta_{max}$ is only an additional limit to κ, never instead of it (Nina, 2026-11-29; concept `Visits/Deriving Visits.md`, visit condition 3): `max_excursion_duration` with `kappa=None` raises a `ValueError` (`maximal.check_excursion_limits`, called by `derive_maximal_visits` and so by `pipeline.analyse_visits`). The duration of an excursion $\xi = \sigma[a:b]$ is $\Delta(\xi) = time(\sigma[b+1]) - time(\sigma[a])$ (`gap_duration`).
 - DD-V2: with `ignore_vehicles`, relations on a vehicle are left out of the gaps, so a vehicle trip does not use up the tolerance; visits to ⊥ are not affected.
 - $agg$ may be partial and is completed by the identity (note, section "implementation"); a resulting name clash is a flag, not a blocking error.
 
@@ -56,9 +57,10 @@ None (not on a page yet).
 
 ## 5. Settings
 
-- `kappa`: $\kappa_{max} \geq 0$, the tolerance of every high-level location (default 0); `None` = no limit on the number of events (DD-V1, e.g. to limit excursions only by duration).
-- `max_timestamps` (DD-V1, default `None` = off): maximum number of distinct timestamps of a deviating infix.
-- `max_excursion_duration` (DD-V1, a `timedelta`, default `None` = off): maximum duration of a deviating infix, from its first event until the first event back at $hl$.
+- `kappa`: $\kappa_{max} \geq 0$, the tolerance of every high-level location (default 0); `None` = no limit on the number of events (DD-V1; not allowed together with `max_excursion_duration`).
+- `max_timestamps` (DD-V1, default `None` = off): maximum number of distinct timestamps of an excursion.
+- `max_excursion_duration` ($\Delta_{max}$, a `timedelta`, default `None` = off): maximum duration of an excursion at $hl \in HL$, from its first event until the first event back at $hl$; only in addition to `kappa`.
+  Example (concept's extended running example, `data/mapping_example`, κ = 3, $\Delta_{max}$ = 2 h): c6's (b6) visit to A e26–e30 splits into e26 and e30, c1's (b1) visit to T e8–e14 into e8 and e13–e14; all other maximal visits stay (`test_visit_mapping.py`).
 - `ignore_vehicles` (DD-V2, default `False`): see section 2.
 - `agg`, `vehicles`: the location context; until they are inputs of the tool, read with `context.location_context` from a table (e.g. `data/running_example/inputs/locations.csv`).
 - `processing`: $P$ as event ids; default $T$; only for the AS4 order.
