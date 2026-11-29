@@ -275,15 +275,15 @@ def test_trace_order_uses_processing_input():
 
 
 
-def test_excursion_measures_and_further_conditions(derivation):
-    """DD-V1: c1's A visit has the excursion ⟨e7, e8⟩ (2 events, 2 timestamps, 2 h from e7 to e9).
-    Without a limit on events (kappa=None), it is cut by max_timestamps=1; the duration limit only comes on top
-    of κ: with kappa=2 it is cut by max_excursion_duration=1 h but not by 2 h (any violation cuts)."""
+def test_excursion_measures_and_duration_limit(derivation):
+    """c1's A visit has the excursion ⟨e7, e8⟩ (2 events, 2 h from e7 to e9). The duration limit only comes on
+    top of κ: with kappa=2 it is cut by max_excursion_duration=1 h but not by 2 h (any violation cuts)."""
     from datetime import timedelta
 
-    rel, _ = derive_maximal_visits(derivation.relations, derivation.loc, CONTEXT.agg, None)
+    rel, _ = derive_maximal_visits(derivation.relations, derivation.loc, CONTEXT.agg, 2)
     e9 = rel.filter((pl.col("hu") == "c1") & (pl.col("event") == "e9")).row(0, named=True)
-    assert (e9["gap"], e9["gap_timestamps"], e9["gap_duration"]) == (2, 2, timedelta(hours=2))
+    assert (e9["gap"], e9["gap_duration"]) == (2, timedelta(hours=2))
+    assert "gap_timestamps" not in rel.columns
 
     def c1_a(**kwargs) -> list[tuple]:
         """c1's visits to A as (first, last event)."""
@@ -293,28 +293,95 @@ def test_excursion_measures_and_further_conditions(derivation):
         ).rows()
 
     cut, whole = [("e3", "e5"), ("e9", "e11")], [("e3", "e11")]
-    assert c1_a(kappa=None) == whole
-    assert c1_a(kappa=None, max_timestamps=1) == cut
-    assert c1_a(kappa=None, max_timestamps=2) == whole
     assert c1_a(kappa=2) == whole
     assert c1_a(kappa=2, max_excursion_duration=timedelta(hours=1)) == cut
     assert c1_a(kappa=2, max_excursion_duration=timedelta(hours=2)) == whole
+    assert c1_a(kappa=1) == cut
+    # The running example has distinct timestamps, so counting timestamps changes nothing here.
+    assert c1_a(kappa=1, count_timestamps=True) == cut
 
 
 @pytest.mark.parametrize("analyse", [False, True], ids=["derive_maximal_visits", "analyse_visits"])
-def test_excursion_duration_needs_kappa(derivation, analyse):
-    """Δ_max is only an additional limit to κ, never instead of it: kappa=None with a duration is rejected."""
+@pytest.mark.parametrize("kappa", [None, -1])
+def test_kappa_is_required(derivation, analyse, kappa):
+    """κ_max is always required (no "no limit"), also when a maximal excursion duration is given."""
     from datetime import timedelta
 
     from ocelescope_module_location_based_ocpm.visits.pipeline import analyse_visits
 
     call = analyse_visits if analyse else derive_maximal_visits
-    with pytest.raises(ValueError, match="only an additional limit to kappa"):
-        call(derivation.relations, derivation.loc, CONTEXT.agg, kappa=None, max_excursion_duration=timedelta(hours=2))
+    with pytest.raises(ValueError, match="kappa|at least 0"):
+        call(derivation.relations, derivation.loc, CONTEXT.agg, kappa=kappa, max_excursion_duration=timedelta(hours=2))
 
 
-def test_bottom_tolerance_stays_zero_without_kappa():
-    """DD-V3: with kappa=None, ⊥ still allows no excursions (⊥, A1, ⊥ gives two ⊥ visits)."""
+def _simultaneous_example() -> pl.DataFrame:
+    """Edge example for counting timestamps: h leaves A1 for an excursion of three events at two timestamps.
+
+    h: a A1 (1:00), b B1 (2:00), c B2 (2:00), d T (3:00, a vehicle), e A1 (4:00); g: f A1 (1:00), ⊥ twice at
+    2:00 (x, y), z A1 (3:00). A1 → A, B1, B2 → B, T unmapped.
+    """
+    import datetime as dt
+
+    rows = [
+        ("h", "a", 1, "A1"), ("h", "b", 2, "B1"), ("h", "c", 2, "B2"), ("h", "d", 3, "T"), ("h", "e", 4, "A1"),
+        ("g", "f", 1, "A1"), ("g", "x", 2, None), ("g", "y", 2, None), ("g", "z", 3, "A1"),
+    ]
+    return pl.DataFrame(
+        {
+            "hu": [r[0] for r in rows],
+            "event": [r[1] for r in rows],
+            "time": [dt.datetime(2026, 1, 1, r[2]) for r in rows],
+            "is_movement": [True] * len(rows),
+            "is_transformation": [False] * len(rows),
+            "loc": [r[3] for r in rows],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("kappa", "count_timestamps", "ignore_vehicles", "gap", "a_visits"),
+    [
+        (2, False, False, 3, [("a", "a"), ("e", "e")]),  # 3 events > 2: cut
+        (2, True, False, 2, [("a", "e")]),  # b and c share 2:00: 2 timestamps ≤ 2
+        (1, True, False, 2, [("a", "a"), ("e", "e")]),  # 2 timestamps > 1: cut
+        (1, True, True, 1, [("a", "e")]),  # without the truck only 2:00 counts
+        (1, False, True, 2, [("a", "a"), ("e", "e")]),  # without the truck still 2 events > 1
+    ],
+)
+def test_kappa_counts_events_or_timestamps(kappa, count_timestamps, ignore_vehicles, gap, a_visits):
+    """DD-V1: κ limits the events of an excursion (default) or the distinct timestamps of its events."""
+    agg = {"A1": "A", "B1": "B", "B2": "B"}
+    rel, visits = derive_maximal_visits(
+        _simultaneous_example(),
+        "loc",
+        agg,
+        kappa,
+        vehicles={"T"},
+        ignore_vehicles=ignore_vehicles,
+        count_timestamps=count_timestamps,
+    )
+    assert rel.filter(pl.col("event") == "e")["gap"].item() == gap
+    h_a = visits.filter((pl.col("hu") == "h") & (pl.col("high_level") == "A"))
+    assert h_a.sort("first_event").select("first_event", "last_event").rows() == a_visits
+
+
+@pytest.mark.parametrize("count_timestamps", [False, True])
+def test_bottom_tolerance_is_zero_in_both_modes(count_timestamps):
+    """DD-V3: κ(⊥) = 0, whatever κ_max and the mode: g's two ⊥ relations at 2:00 form one ⊥ visit, and
+    x, y are in between f and z, so with κ = 5 g still has a single visit to A (f-z)."""
+    rel, visits = derive_maximal_visits(
+        _simultaneous_example(), "loc", {"A1": "A"}, 5, count_timestamps=count_timestamps
+    )
+    g = visits.filter(pl.col("hu") == "g")
+    assert sorted(g.select(pl.col("high_level").fill_null("⊥"), "first_event", "last_event").rows()) == [
+        ("A", "f", "z"),
+        ("⊥", "x", "y"),
+    ]
+    assert rel.filter(pl.col("event") == "z")["gap"].item() == (1 if count_timestamps else 2)
+
+
+def test_bottom_relations_always_cut():
+    """DD-V3: ⊥, A1, ⊥ gives two ⊥ visits, also with a large κ_max."""
     import datetime as dt
 
     relations = pl.DataFrame(
@@ -327,8 +394,9 @@ def test_bottom_tolerance_stays_zero_without_kappa():
             "loc": [None, "A1", None],
         }
     )
-    _, visits = derive_maximal_visits(relations, "loc", None, None)
-    assert visits.filter(pl.col("high_level").is_null()).height == 2
+    for count_timestamps in (False, True):
+        _, visits = derive_maximal_visits(relations, "loc", None, 5, count_timestamps=count_timestamps)
+        assert visits.filter(pl.col("high_level").is_null()).height == 2
 
 
 def test_naming_clashes():

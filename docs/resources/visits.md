@@ -21,10 +21,10 @@ Plus a flag: auto-completed locations whose name clashes with a provided high-le
 | Event order | `order.py`, `tie_rank`, `sort_by_seq` | AS4 group of each event for equal timestamps: 0 movement, 1 processing operation, 2 other |
 | Trace positions | `maximal.py`, `add_trace_positions` (with `sequence.add_positions`) | position in $otrace(hu)$: time, then AS4 group, then event id |
 | High-level locations | `context.py`, `add_high_level_locations` | $\widehat{hl}$ ($agg$ completed by identity) |
-| Tolerance | `maximal.py`, `add_kappa` | $\kappa(\widehat{hl})$: $\kappa_{max}$ (null = no limit), 0 for ⊥ |
-| Gaps | `maximal.py`, `add_gaps` | $g_j = p_j - p_{j-1} - 1$ per (hu, $hl$); with `ignore_vehicles` without relations on vehicles (DD-V2) |
-| Further gap measures | `maximal.py`, `add_gap_measures` | per gap: number of distinct timestamps of the excursion (`gap_timestamps`) and its duration $time(\sigma[p_j]) - time(\sigma[p_{j-1}+1])$ (`gap_duration`); both 0 for an empty infix |
-| Visit ids | `maximal.py`, `add_visit_ids` | new visit iff gap null, gap $> \kappa$, or (if set) gap_timestamps $>$ max_timestamps or gap_duration $>$ max_excursion_duration; cumulative sum numbers the visits |
+| Tolerance | `maximal.py`, `add_kappa` | $\kappa(\widehat{hl})$: $\kappa_{max}$ (always required), 0 for ⊥ |
+| Gaps | `maximal.py`, `add_gaps` | $g_j$ per (hu, $hl$): the size of the excursion in between, in events ($p_j - p_{j-1} - 1$) or, with `count_timestamps`, in distinct timestamps of its events; with `ignore_vehicles` without relations on vehicles (DD-V2) |
+| Excursion duration | `maximal.py`, `add_gap_measures` | per gap: $\Delta(\xi) = time(\sigma[p_j]) - time(\sigma[p_{j-1}+1])$ (`gap_duration`); 0 for an empty excursion |
+| Visit ids | `maximal.py`, `add_visit_ids` | new visit iff gap null, gap $> \kappa$, or (if set, only at $hl \in HL$) gap_duration $>$ max_excursion_duration; cumulative sum numbers the visits |
 | Visits | `maximal.py`, `maximal_visits` (intervals per visit id, then `visit_table`) | one row per visit: first, last and exit event, times, duration, counts, interrupted; `visit_table` builds the same table for any visit set |
 | All visit steps | `maximal.py`, `derive_maximal_visits` | relations with visit ids, and the visits |
 | Visit relations | `maximal.py`, `visit_relations` | one row per visit and $r \in R(\nu)$ (incl. excursions), at_location |
@@ -38,8 +38,9 @@ Complexity: sorting is $O(N \log N)$ for $N$ relations, every other step is line
 Decisions taken in the implementation (from the concept, listed for reference):
 - Events with the same timestamp are ordered by AS4 (Nina, 2026-11-01): movements, then processing operations, then the rest, each group by event id; an event in $M \cap P$ counts as a movement. Timestamps are completion times.
 - If no $P$ is given, $P = T$ (column `is_transformation`); $P$ is only used here for the AS4 order. Use the same $P$ for the waiting times.
-- DD-V1: the three limits (κ, timestamps, duration) can be combined; an excursion has to satisfy all that are set. They are only checked for located gaps; a ⊥ relation always cuts ($\kappa(\bot) = 0$).
-- The duration limit $\Delta_{max}$ is only an additional limit to κ, never instead of it (Nina, 2026-11-29; concept `Visits/Deriving Visits.md`, visit condition 3): `max_excursion_duration` with `kappa=None` raises a `ValueError` (`maximal.check_excursion_limits`, called by `derive_maximal_visits` and so by `pipeline.analyse_visits`). The duration of an excursion $\xi = \sigma[a:b]$ is $\Delta(\xi) = time(\sigma[b+1]) - time(\sigma[a])$ (`gap_duration`).
+- κ is always required (Nina, 2026-11-29; concept `Visits/Deriving Visits.md`): `kappa=None` or a negative κ raises a `ValueError` (`maximal.add_kappa`, so also `derive_maximal_visits`, `pipeline.analyse_visits` and `visit_mapping.pipeline.derive_mapping_set`).
+- DD-V1: κ limits the size $|\xi|_\kappa$ of an excursion: by default its number of events, with `count_timestamps=True` the number of distinct timestamps of its events (simultaneous events count once). With `ignore_vehicles`, only the timestamps of the events not on vehicles count. $\kappa(\bot) = 0$ behaves the same in both modes: a ⊥ relation always cuts.
+- The duration limit $\Delta_{max}$ is optional and only an additional limit to κ, never instead of it (visit condition 3); it is only checked at $hl \in HL$. The duration of an excursion $\xi = \sigma[a:b]$ is $\Delta(\xi) = time(\sigma[b+1]) - time(\sigma[a])$ (`gap_duration`).
 - DD-V2: with `ignore_vehicles`, relations on a vehicle are left out of the gaps, so a vehicle trip does not use up the tolerance; visits to ⊥ are not affected.
 - $agg$ may be partial and is completed by the identity (note, section "implementation"); a resulting name clash is a flag, not a blocking error.
 
@@ -57,8 +58,9 @@ None (not on a page yet).
 
 ## 5. Settings
 
-- `kappa`: $\kappa_{max} \geq 0$, the tolerance of every high-level location (default 0); `None` = no limit on the number of events (DD-V1; not allowed together with `max_excursion_duration`).
-- `max_timestamps` (DD-V1, default `None` = off): maximum number of distinct timestamps of an excursion.
+- `kappa`: $\kappa_{max} \geq 0$, the tolerance of every high-level location (default 0); always required (`None` raises a `ValueError`).
+- `count_timestamps` (DD-V1, default `False`): `True` = κ counts the distinct timestamps of an excursion's events instead of its events.
+  Example (`test_visits.py`, `_simultaneous_example`): h at A1 (1:00), B1 and B2 (both 2:00), T (3:00), A1 (4:00); with κ = 2 the event mode (3 events) cuts the visit to A, the timestamp mode (2 timestamps) keeps it; with κ = 1 and `ignore_vehicles` the timestamp mode counts 1 and keeps it.
 - `max_excursion_duration` ($\Delta_{max}$, a `timedelta`, default `None` = off): maximum duration of an excursion at $hl \in HL$, from its first event until the first event back at $hl$; only in addition to `kappa`.
   Example (concept's extended running example, `data/mapping_example`, κ = 3, $\Delta_{max}$ = 2 h): c6's (b6) visit to A e26–e30 splits into e26 and e30, c1's (b1) visit to T e8–e14 into e8 and e13–e14; all other maximal visits stay (`test_visit_mapping.py`).
 - `ignore_vehicles` (DD-V2, default `False`): see section 2.
@@ -75,12 +77,14 @@ See the table in section 2; every function has a docstring with its parameters a
 
 - **A tolerance per high-level location**: change `maximal.add_kappa` only (e.g. join κ from a table with one row per $hl$); everything after it reads the column `kappa`.
 - **Another rule for new visits** (e.g. another limit on excursions): add its measure in `maximal.add_gap_measures` and its condition to the `starts` expression in `maximal.add_visit_ids`.
+- **Another size of an excursion** (besides events and timestamps): add a mode to `maximal.add_gaps`; the comparison with κ in `add_visit_ids` stays.
 - **Conditions on the visit itself** (DD-V4): would need a cutting rule (e.g. greedy from the start of the visit) applied after `maximal_visits`; the result is no longer maximal in the sense of the note.
 - **Another tie-break for equal timestamps** (e.g. processing operations before movements): change `order.tie_rank` only; trace positions, visits, shifts, waiting times and the trace figure follow.
 - After a change: run `uv run pytest`, re-run `notebooks/visits.ipynb`, `notebooks/shifts.ipynb` and `notebooks/waiting_times.ipynb`, and adapt `tests/test_visits.py` where expected values change.
 
 ## 8. Alternatives
 
+- **A separate limit on the timestamps** (`max_timestamps`, on top of κ): dropped on 2026-11-29 in favour of the switch `count_timestamps` (κ counts either events or timestamps).
 - **Enumerating infixes** and checking the visit conditions: at least quadratic per trace; the gap rule gives the same visits in one pass (note, "Why this always gives us maximal visits").
 - **Joining visits and relations on hu and filtering by position** for `visit_relations`: simpler but quadratic for long traces; expanding the positions is linear.
-- **Excursion duration from the last event at $hl$** (instead of from the first event of the infix): would also count the time before leaving; the note defines it from the first deviating event.
+- **Excursion duration from the last event at $hl$** (instead of from the first event of the excursion): would also count the time before leaving; the note defines it from the first event of the excursion.

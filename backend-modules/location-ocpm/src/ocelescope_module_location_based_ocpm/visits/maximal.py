@@ -12,9 +12,10 @@ The steps, each a function of its own (all work on eager and lazy polars frames 
 1. `add_trace_positions`: position of every relation in otrace(hu).
 2. `context.add_high_level_locations`: hat-hl of every relation (agg, completed by identity).
 3. `add_kappa`: κ(hat-hl) of every relation.
-4. `add_gaps`: the gap g_j to the previous relation of hu at the same high-level location (optionally
-   without relations on vehicles), and `add_gap_measures`: the number of distinct timestamps and the
-   duration of the excursion in between (DD-V1, for the optional further conditions).
+4. `add_gaps`: the gap g_j to the previous relation of hu at the same high-level location, i.e. the size
+   of the excursion in between in events or (`count_timestamps`) in distinct timestamps (optionally
+   without relations on vehicles), and `add_gap_measures`: the duration of the excursion in between (for
+   the optional limit Δ_max).
 5. `add_visit_ids`: whether a relation starts a new maximal visit, and the visit it belongs to at its
    own high-level location.
 6. `maximal_visits`: one row per maximal visit (first, last and exit event, duration, ...), via
@@ -25,6 +26,7 @@ The steps, each a function of its own (all work on eager and lazy polars frames 
 
 from collections.abc import Collection, Mapping
 from datetime import timedelta
+from numbers import Integral
 
 import polars as pl
 
@@ -61,7 +63,7 @@ def add_trace_positions(
 
 
 def add_kappa(
-    relations: Frame, kappa: int | None, high_level: str = v.HIGH_LEVEL
+    relations: Frame, kappa: int, high_level: str = v.HIGH_LEVEL
 ) -> Frame:
     """Add κ(hat-hl), the excursion tolerance of the relation's own high-level location.
 
@@ -71,15 +73,22 @@ def add_kappa(
 
     Args:
         relations: Relations frame with the column `high_level` (null = ⊥).
-        kappa: κ_max ≥ 0, the tolerance of every high-level location; ⊥ always gets 0 (DD-V3). None = no
-            limit on the number of events of an excursion (DD-V1); κ(⊥) stays 0. A maximal excursion
-            duration is only allowed with a κ (`check_excursion_limits`).
+        kappa: κ_max ≥ 0, the tolerance of every high-level location; ⊥ always gets 0 (DD-V3). Always
+            required (Nina, 2026-11-29): there is no "no limit"; a maximal excursion duration only comes
+            on top of it.
         high_level: Column of hat-hl.
 
     Returns:
-        Frame: `relations` with the column kappa (Int64; null at hl ∈ HL if `kappa` is None).
+        Frame: `relations` with the column kappa (Int64).
+
+    Raises:
+        ValueError: If `kappa` is None, not an integer or negative.
     """
-    if kappa is not None and kappa < 0:
+    if kappa is None or isinstance(kappa, bool) or not isinstance(kappa, Integral):
+        raise ValueError(
+            f"kappa (κ_max, the excursion tolerance) is always required and must be an integer ≥ 0, got {kappa!r}."
+        )
+    if kappa < 0:
         raise ValueError(f"The excursion tolerance must be at least 0, got {kappa}.")
     return relations.with_columns(
         pl.when(pl.col(high_level).is_null())
@@ -96,22 +105,33 @@ def add_gaps(
     location: str = "loc",
     vehicles: Collection[str] = (),
     ignore_vehicles: bool = False,
+    count_timestamps: bool = False,
 ) -> Frame:
-    """Add the gap before every relation: the number of events since the previous relation of the
-    handling unit at the same high-level location that count towards the tolerance κ.
+    """Add the gap before every relation: the size of the excursion since the previous relation of the
+    handling unit at the same high-level location, as compared with the tolerance κ.
 
-    By default every event in between counts, so the gap is g_j = p_j - p_{j-1} - 1, with p_{j-1} the
+    Concept (`overview/concepts/Visits/Deriving Visits.md`, size |ξ|_κ of an excursion and gap g_j): by
+    default the size counts the events in between, so the gap is g_j = p_j - p_{j-1} - 1, with p_{j-1} the
     position of the previous relation of the same handling unit at the same high-level location (⊥ counts
-    as one location here).
+    as one location here). With `count_timestamps` (DD-V1), the size is the number of distinct timestamps of
+    the events in between instead, so several events at the same time count once.
     With `ignore_vehicles` (Nina, 2026-10-31), relations on a vehicle (loc ∈ V) in between do not count,
     even if the vehicle maps to another high-level location; so a trip on a truck that is not part of hl
-    does not use up the tolerance. Gaps before ⊥ relations always count every event, since visits to ⊥
-    allow no excursions.
+    does not use up the tolerance (with `count_timestamps`: only the timestamps of the other events count).
+    Gaps before ⊥ relations always count every event, since visits to ⊥ allow no excursions (κ(⊥) = 0
+    behaves the same in both modes: any event in between cuts).
     The first relation of a handling unit at a high-level location has no gap (null).
 
+    Example: A1 at 1:00, then B1 and B2 both at 2:00, then A1 at 3:00 (A1, A2 → A; B1, B2 → B): the
+    gap before the second A1 is 2 (events) or 1 (timestamps); with κ = 1 only the timestamp mode keeps
+    one visit to A.
+
     How it works: w = 0 for relations that do not count, 1 otherwise; with C the cumulative sum of w per
-    handling unit, the counted events strictly between p_{j-1} and p_j are C(p_j) - w(p_j) - C(p_{j-1}).
-    With w = 1 everywhere this is p_j - p_{j-1} - 1.
+    handling unit, the counted events strictly between p_{j-1} and p_j are n = C(p_j) - w(p_j) - C(p_{j-1})
+    (with w = 1 everywhere this is p_j - p_{j-1} - 1). For the timestamps, r is the dense rank of the time
+    among the counted relations of the handling unit (the trace is sorted by time, so the counted
+    timestamps between two positions are consecutive ranks); the gap is r(last counted relation before
+    p_j) - r(first counted relation after p_{j-1}) + 1, and 0 if n = 0.
 
     Args:
         relations: Output of `add_trace_positions` with the columns `high_level` and `location`.
@@ -120,6 +140,8 @@ def add_gaps(
         vehicles: The set V (only used with `ignore_vehicles`).
         ignore_vehicles: True = relations on a vehicle do not count towards the gap (default False:
             they count).
+        count_timestamps: True = the gap is the number of distinct timestamps of the counted events in
+            between; default False: the number of counted events.
 
     Returns:
         Frame: `relations` with the column gap (null for the first relation at a high-level location).
@@ -141,102 +163,82 @@ def add_gaps(
         (pl.col("_c") + pl.col("_w")).shift(1).over(*group, order_by=v.POSITION)
     )
     previous_p = pl.col(v.POSITION).shift(1).over(*group, order_by=v.POSITION)
+    counted = pl.col("_c") - previous_c
+    if count_timestamps:
+        out = out.with_columns(
+            pl.when(pl.col("_w") == 1)
+            .then(pl.col(c.TIME))
+            .rank("dense")
+            .over(c.HU)
+            .cast(pl.Int64)
+            .alias("_r")
+        ).with_columns(
+            pl.col("_r").forward_fill().shift(1).over(c.HU, order_by=v.POSITION).alias("_r_last_before"),
+            pl.col("_r").backward_fill().shift(-1).over(c.HU, order_by=v.POSITION).alias("_r_first_after"),
+        )
+        first_after_previous = pl.col("_r_first_after").shift(1).over(*group, order_by=v.POSITION)
+        counted = (
+            pl.when(counted == 0)
+            .then(0)
+            .otherwise(pl.col("_r_last_before") - first_after_previous + 1)
+        )
     gap = (
         pl.when(pl.col(high_level).is_null())
         .then(pl.col(v.POSITION) - previous_p - 1)
-        .otherwise(pl.col("_c") - previous_c)
+        .otherwise(counted)
     )
-    return out.with_columns(gap.alias(v.GAP)).drop("_w", "_c")
+    helpers = ["_w", "_c"] + (["_r", "_r_last_before", "_r_first_after"] if count_timestamps else [])
+    return out.with_columns(gap.cast(pl.Int64).alias(v.GAP)).drop(helpers)
 
 
 def add_gap_measures(relations: Frame, high_level: str = v.HIGH_LEVEL) -> Frame:
-    """Add the number of distinct timestamps and the duration of the excursion before every relation.
+    """Add the duration Δ of the excursion before every relation (for the optional limit Δ_max).
 
-    The excursion before p_j is otrace(hu)[p_{j-1} + 1 : p_j - 1] (all its events are not at hl).
-    - gap_timestamps: its number of distinct timestamps (0 if it is empty);
-    - gap_duration: time(e_{p_j}) - time(e_{p_{j-1}+1}), from its first event until the first event back at
-      hl (DD-V1: "time of first event until first event back in the visit"); 0 if it is empty.
-    Both are null for the first relation of a handling unit at a high-level location. Relations on
-    vehicles always count here (`ignore_vehicles` only concerns the number of events).
+    The excursion before p_j is ξ = otrace(hu)[p_{j-1} + 1 : p_j - 1] (all its events are not at hl).
+    gap_duration = Δ(ξ) = time(e_{p_j}) - time(e_{p_{j-1}+1}), from its first event until the first event
+    back at hl (`overview/concepts/Visits/Deriving Visits.md`, excursion box); 0 if it is empty, null for the
+    first relation of a handling unit at a high-level location. Relations on vehicles always count here
+    (`ignore_vehicles` only concerns the size of the excursion).
+    Example (running example, Level 3): c1 at A, then e7 at B1 (7:00) and e8 on T, back at A with e9 (9:00):
+    gap_duration of (e9, c1) = 2 h.
 
-    How it works: with t the dense rank of the timestamps per handling unit (the trace is sorted by time),
-    the distinct timestamps of positions a..b are t(b) - t(a) + 1; t and time of the next relation in the
-    trace are taken at p_{j-1} and shifted per (hu, hl), those of the previous relation at p_j directly.
+    How it works: the time of the next relation in the trace is taken at p_{j-1} and shifted per (hu, hl).
 
     Args:
         relations: Output of `add_trace_positions` with the column `high_level`.
         high_level: Column of hat-hl.
 
     Returns:
-        Frame: `relations` with the columns gap_timestamps (Int64) and gap_duration (duration).
+        Frame: `relations` with the column gap_duration (duration).
     """
-    trace = (c.HU,)
     group = (c.HU, high_level)
     out = relations.with_columns(
-        pl.col(c.TIME).rank("dense").over(*trace).cast(pl.Int64).alias("_t")
-    ).with_columns(
-        pl.col("_t").shift(1).over(*trace, order_by=v.POSITION).alias("_t_before"),
-        pl.col("_t").shift(-1).over(*trace, order_by=v.POSITION).alias("_t_after"),
-        pl.col(c.TIME).shift(-1).over(*trace, order_by=v.POSITION).alias("_time_after"),
+        pl.col(c.TIME).shift(-1).over(c.HU, order_by=v.POSITION).alias("_time_after"),
     )
     previous_p = pl.col(v.POSITION).shift(1).over(*group, order_by=v.POSITION)
-    first_t = pl.col("_t_after").shift(1).over(*group, order_by=v.POSITION)
     first_time = pl.col("_time_after").shift(1).over(*group, order_by=v.POSITION)
     empty = (pl.col(v.POSITION) - previous_p - 1) == 0
     zero = pl.col(c.TIME) - pl.col(c.TIME)
     return out.with_columns(
         pl.when(empty)
-        .then(0)
-        .otherwise(pl.col("_t_before") - first_t + 1)
-        .cast(pl.Int64)
-        .alias(v.GAP_TIMESTAMPS),
-        pl.when(empty)
         .then(zero)
         .otherwise(pl.col(c.TIME) - first_time)
         .alias(v.GAP_DURATION),
-    ).drop("_t", "_t_before", "_t_after", "_time_after")
-
-
-def check_excursion_limits(
-    kappa: int | None, max_excursion_duration: timedelta | None
-) -> None:
-    """Check that a maximal excursion duration Δ_max is only used in addition to κ, never instead of it.
-
-    Concept (`overview/concepts/Visits/Deriving Visits.md`, visit condition 3): no excursion has more than
-    κ(hl) events and, for hl ∈ HL, none takes longer than Δ_max (Δ_max = ∞ if not given). The duration is an
-    additional limit only (Nina, 2026-11-29), so it needs a limit on the number of events.
-    Example: kappa=3, max_excursion_duration=timedelta(hours=2) is fine; kappa=None with a duration raises.
-
-    Args:
-        kappa: κ_max, or None for no limit on the number of events.
-        max_excursion_duration: Δ_max, or None for no duration limit.
-
-    Raises:
-        ValueError: If `max_excursion_duration` is given while `kappa` is None.
-    """
-    if max_excursion_duration is not None and kappa is None:
-        raise ValueError(
-            "max_excursion_duration is only an additional limit to kappa, never instead of it: "
-            "set kappa (the maximum number of events of an excursion) as well."
-        )
+    ).drop("_time_after")
 
 
 def add_visit_ids(
     relations: Frame,
     high_level: str = v.HIGH_LEVEL,
-    max_timestamps: int | None = None,
     max_excursion_duration: timedelta | None = None,
 ) -> Frame:
     """Number the maximal visits and assign every relation to the one at its own high-level location.
 
-    A relation starts a new maximal visit iff it is the first one of its handling unit at its high-level
-    location (gap null) or the excursion before it violates one of the selected conditions (DD-V1;
-    all selected conditions must hold, so violating one is enough to cut):
-    - more counted events than κ (gap > kappa; no limit if kappa is null);
-    - more distinct timestamps than `max_timestamps` (gap_timestamps, `add_gap_measures`);
-    - longer than `max_excursion_duration` (gap_duration, `add_gap_measures`); only in addition to κ, so
-      the kappa column must not be null at hl ∈ HL when it is given (`check_excursion_limits`, checked by
-      `derive_maximal_visits`).
+    A relation p_j starts a new maximal visit iff (`overview/concepts/Visits/Deriving Visits.md`) it is the
+    first one of its handling unit at its high-level location (j = 1, gap null), or the excursion before it
+    is too large, g_j > κ(hl) (gap, `add_gaps`, in events or in timestamps), or, only if
+    `max_excursion_duration` is given and only for hl ∈ HL, it takes too long, d_j > Δ_max (gap_duration,
+    `add_gap_measures`). Δ_max is only an additional limit to κ, never instead of it.
     At ⊥ the tolerance is always 0 (DD-V3): any relation in between cuts.
     Counting these starts per handling unit and high-level location numbers the visits; the visit ids
     are then numbered 1, 2, ... over all visits, ordered by handling unit and first position.
@@ -247,12 +249,10 @@ def add_visit_ids(
 
     Args:
         relations: Output of `add_gaps` with the columns kappa and `high_level` (and of `add_gap_measures`
-            if `max_timestamps` or `max_excursion_duration` is given).
+            if `max_excursion_duration` is given).
         high_level: Column of hat-hl.
-        max_timestamps: Maximum number of distinct timestamps of an excursion at hl ∈ HL; None = no
-            limit.
-        max_excursion_duration: Δ_max, the maximum duration of an excursion at hl ∈ HL, only in addition to
-            κ; None = no limit.
+        max_excursion_duration: Δ_max, the maximum duration of an excursion at hl ∈ HL, in addition to κ;
+            None = no limit (Δ_max = ∞).
 
     Returns:
         Frame: `relations` with the columns starts_visit (bool) and visit_id (Int64).
@@ -261,10 +261,6 @@ def add_visit_ids(
     starts = pl.col(v.GAP).is_null() | (pl.col(v.GAP) > pl.col(v.KAPPA)).fill_null(
         False
     )
-    if max_timestamps is not None:
-        starts = starts | (
-            located & (pl.col(v.GAP_TIMESTAMPS) > max_timestamps)
-        ).fill_null(False)
     if max_excursion_duration is not None:
         starts = starts | (
             located & (pl.col(v.GAP_DURATION) > max_excursion_duration)
@@ -457,12 +453,12 @@ def derive_maximal_visits(
     relations: Frame,
     location: str = "loc",
     agg: Mapping[str, str] | None = None,
-    kappa: int | None = 0,
+    kappa: int = 0,
     vehicles: Collection[str] = (),
     ignore_vehicles: bool = False,
     processing: Collection[str] | None = None,
-    max_timestamps: int | None = None,
     max_excursion_duration: timedelta | None = None,
+    count_timestamps: bool = False,
 ) -> tuple[Frame, Frame]:
     """All maximal visits V_max in one call (steps 1 to 6).
 
@@ -472,39 +468,38 @@ def derive_maximal_visits(
             level mapping (`derivation.level_files.load_level_mapping`) or `Derivation.relations`.
         location: Column of the current location loc (null = ⊥), e.g. "loc" or "loc^3".
         agg: Location mapping L -> HL (partial, completed by identity); None = identity.
-        kappa: κ_max, the maximum number of events of an excursion at every high-level location
-            (κ(⊥) = 0); None = no limit on the number of events (DD-V1).
+        kappa: κ_max ≥ 0, the maximum size of an excursion at every high-level location (κ(⊥) = 0);
+            always required (None raises a ValueError, `add_kappa`).
         vehicles: The set V (only used with `ignore_vehicles`).
         ignore_vehicles: True = relations on a vehicle do not count towards the tolerance (see
             `add_gaps`); default False.
         processing: The processing operations P as event ids, only used to order events with the same
             timestamp (AS4, `add_trace_positions`); None = the transformation events T.
-        max_timestamps: Optional further condition (DD-V1): maximum number of distinct timestamps of a
-            excursion; None = off.
-        max_excursion_duration: Optional further condition Δ_max, only in addition to κ (never with
-            `kappa` None): maximum duration of an excursion ξ = σ[a:b] at hl ∈ HL,
-            Δ(ξ) = time(σ[b+1]) - time(σ[a]) (its first event until the first event back at hl); None = off.
+        max_excursion_duration: Optional Δ_max, only in addition to κ: maximum duration of an excursion
+            ξ = σ[a:b] at hl ∈ HL, Δ(ξ) = time(σ[b+1]) - time(σ[a]) (its first event until the first event
+            back at hl); None = no limit.
             Example (`data/mapping_example`, κ = 3, Δ_max = 2 h): b6's visit to A e26-e30 splits into e26 and
             e30, b1's visit to T e8-e14 into e8 and e13-e14.
+        count_timestamps: DD-V1. False (default) = κ limits the number of events of an excursion; True = the
+            number of distinct timestamps of its events (`add_gaps`).
 
     Returns:
         tuple[Frame, Frame]: The relations with the columns tie_rank, high_level, position, kappa, gap,
-        starts_visit and visit_id; and the maximal visits (see `maximal_visits`).
+        gap_duration, starts_visit and visit_id; and the maximal visits (see `maximal_visits`).
 
     Raises:
-        ValueError: If `max_excursion_duration` is given without `kappa` (`check_excursion_limits`).
+        ValueError: If `kappa` is None or negative (`add_kappa`).
     """
-    check_excursion_limits(kappa, max_excursion_duration)
     rel = add_trace_positions(relations, processing)
     rel = add_high_level_locations(rel, location, agg)
     rel = add_kappa(rel, kappa)
     rel = add_gaps(
-        rel, location=location, vehicles=vehicles, ignore_vehicles=ignore_vehicles
+        rel,
+        location=location,
+        vehicles=vehicles,
+        ignore_vehicles=ignore_vehicles,
+        count_timestamps=count_timestamps,
     )
     rel = add_gap_measures(rel)
-    rel = add_visit_ids(
-        rel,
-        max_timestamps=max_timestamps,
-        max_excursion_duration=max_excursion_duration,
-    )
+    rel = add_visit_ids(rel, max_excursion_duration=max_excursion_duration)
     return rel, maximal_visits(rel)

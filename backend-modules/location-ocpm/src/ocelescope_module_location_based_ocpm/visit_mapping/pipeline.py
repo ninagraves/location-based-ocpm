@@ -71,12 +71,13 @@ def derive_mapping_set(
     location: str = "loc",
     agg: Mapping[str, str] | None = None,
     vehicles: Collection[str] = (),
-    kappa: int | None = 0,
+    kappa: int = 0,
     processing: Collection[str] | None = None,
     strategy: StrategyLike = "S6",
     storage_units: Collection[str] = (),
     ignore_vehicles: bool = False,
     trivial_excludes_connecting: bool = True,
+    count_timestamps: bool = False,
 ) -> MappingAnalysis:
     """V_max and V_map with its evaluation metrics, in one call.
 
@@ -92,12 +93,20 @@ def derive_mapping_set(
         storage_units: The set W; only used by the storage tie-break of S6 (criterion n_storage_stay_relations).
         ignore_vehicles: DD-V2 for the maximal visits.
         trivial_excludes_connecting: See `metrics.visit_metrics`.
+        count_timestamps: DD-V1 for the maximal visits: κ limits distinct timestamps instead of events.
 
     Returns:
         MappingAnalysis: All frames, collected.
     """
     rel, visits = derive_maximal_visits(
-        relations, location, agg, kappa, vehicles, ignore_vehicles, processing
+        relations,
+        location,
+        agg,
+        kappa,
+        vehicles,
+        ignore_vehicles,
+        processing,
+        count_timestamps=count_timestamps,
     )
     rel = add_mapping_inputs(rel, vehicles, processing, location)
     if isinstance(rel, pl.LazyFrame):
