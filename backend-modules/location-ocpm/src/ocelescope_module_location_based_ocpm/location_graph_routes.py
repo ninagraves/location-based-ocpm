@@ -12,6 +12,8 @@ from collections import OrderedDict
 
 from fastapi import APIRouter, HTTPException
 from ocelescope_backend.app.dependencies import ApiOcel
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from ocelescope_module_location_based_ocpm import visit_jobs
@@ -28,6 +30,11 @@ from ocelescope_module_location_based_ocpm.dfg.graph import (
     selected_traces,
 )
 from ocelescope_module_location_based_ocpm.dfg_routes import _cached, _frames_for, request_key
+from ocelescope_module_location_based_ocpm.location_graph.example_traces import (
+    object_traces_figure,
+    visit_traces_figure,
+    visiting_handling_units,
+)
 from ocelescope_module_location_based_ocpm.location_graph.profile import (
     location_profile,
 )
@@ -44,6 +51,7 @@ from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import (
     visit_relations_at,
 )
 from ocelescope_module_location_based_ocpm.visit_jobs import VisitResults
+from ocelescope_module_location_based_ocpm.visits.trace_figure import Axis
 from ocelescope_module_location_based_ocpm.visit_routes import visits_or_error
 
 router = APIRouter()
@@ -221,4 +229,80 @@ def get_location_profile(
         high_level=request.high_level,
         key_numbers=LocationKeyNumbers(**numbers),
         charts=[ProfileChart(id=i, title=t, description=desc, figure=json.loads(f.to_json())) for i, t, desc, f in charts],
+    )
+
+
+#: Default number of example handling units; at most this many are drawn.
+DEFAULT_EXAMPLES = 5
+MAX_EXAMPLES = 15
+#: Handling units offered as choices (most visits first).
+MAX_CHOICES = 500
+
+
+class ExampleTracesRequest(BaseModel):
+    """Settings of the example traces of a location.
+
+    Attributes:
+        high_level: The selected location (None = ⊥).
+        view: "objects": the whole object traces of the handling units with their visits; "visits": only their
+            visits to the location, one row per visit.
+        handling_units: The handling units to show; empty = the `DEFAULT_EXAMPLES` with the most visits to it.
+        axis: x axis: "trace position", "event order" or "time".
+    """
+
+    high_level: str | None
+    view: Literal["objects", "visits"] = "objects"
+    handling_units: list[str] = Field(default_factory=list)
+    axis: Axis = "trace position"
+
+
+class ExampleHandlingUnit(BaseModel):
+    """A handling unit visiting the location and its number of visits there."""
+
+    hu: str
+    object_type: str | None = None
+    visits: int
+
+
+class ExampleTraces(BaseModel):
+    """The example traces (Plotly figure), the handling units shown and the choices."""
+
+    figure: dict
+    handling_units: list[str]
+    choices: list[ExampleHandlingUnit]
+    n_visiting: int
+    notes: list[str]
+    max_handling_units: int = MAX_EXAMPLES
+
+
+@router.post("/{ocel_id}/location-graph/example-traces", operation_id="getLocationExampleTraces")
+def get_example_traces(
+    ocel_id: str, derivation: CurrentDerivation, state: State, request: ExampleTracesRequest
+) -> ExampleTraces:
+    """Object traces or visit traces of handling units visiting one location, events coloured by location."""
+    del derivation
+    results, _ = _results(state, ocel_id)
+    visiting = visiting_handling_units(results, request.high_level)
+    if visiting.height == 0:
+        raise HTTPException(status_code=404, detail=f"No visits to {request.high_level or BOTTOM}.")
+    notes = []
+    known = set(visiting["hu"].to_list())
+    units = [hu for hu in dict.fromkeys(request.handling_units) if hu in known]
+    if len(units) < len(set(request.handling_units)):
+        notes.append("Some of the chosen handling units do not visit this location and are left out.")
+    if not units:
+        units = visiting["hu"].head(DEFAULT_EXAMPLES).to_list()
+    if len(units) > MAX_EXAMPLES:
+        notes.append(f"Showing the first {MAX_EXAMPLES} of {len(units)} handling units.")
+        units = units[:MAX_EXAMPLES]
+    if request.view == "objects":
+        figure = object_traces_figure(results, units, request.axis)
+    else:
+        figure = visit_traces_figure(results, request.high_level, units, request.axis)
+    return ExampleTraces(
+        figure=json.loads(figure.to_json()),
+        handling_units=units,
+        choices=[ExampleHandlingUnit(**row) for row in visiting.head(MAX_CHOICES).iter_rows(named=True)],
+        n_visiting=visiting.height,
+        notes=notes,
     )

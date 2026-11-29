@@ -27,6 +27,8 @@ from ocelescope_module_location_based_ocpm.location_graph.profile import (
     excursion_times,
     location_profile,
     occupancy,
+    top_variants,
+    trace_lengths,
     visits_at,
 )
 from ocelescope_module_location_based_ocpm.location_graph.sequences import (
@@ -95,7 +97,15 @@ def test_location_profile_data(applied):
     assert times.filter(pl.col("hu") == "c1")["seconds"].to_list() == [2 * 3600.0]  # e7 at 7:00, back with e9 at 9:00
     assert occupancy(visits_at(results.resolved, "A"))["present"].max() >= 1
     numbers, charts = location_profile(results.resolved, results.mapping.relations, "A", {"T"})
-    assert numbers["n_visits"] == 3 and numbers["n_excursions"] == 2 and len(charts) == 9
+    assert numbers["n_visits"] == 3 and numbers["n_excursions"] == 2 and len(charts) == 12
+    variants = top_variants(results.resolved, results.mapping.relations, "A")
+    assert sorted(variants["variant"].to_list()) == ["A", "A → B", "A → T"] and variants["handling_units"].sum() == 3
+    lengths = trace_lengths(results.resolved, results.mapping.relations, "A")
+    assert lengths["hu"].to_list() == ["c1", "c2", "s1"] and lengths["n_visits_here"].to_list() == [1, 1, 1]
+    durations = dict((i, f) for i, _, _, f in charts)["durations"]
+    menu = durations.layout.updatemenus[0]
+    assert [b.label for b in menu.buttons] == ["nothing", "object type", "excursions", "vehicle-only", "processing"]
+    assert sum(durations.data[i].visible for i in range(len(durations.data))) == 1  # only "nothing" visible at first
 
 
 def test_routes(applied, ocel, state):
@@ -164,3 +174,16 @@ def test_visit_dfg_switch_circles_and_external_shares(applied, ocel, state):
     nodes = {s.activity: s.external_share for s in locations.node_stats}
     assert nodes["A1"] == 0 and nodes["B1"] == 1 and nodes["T"] == 1
     assert {a.activity for a in locations.activity_options} <= {"A1", "A2", "B1", "T", "⊥"}
+
+
+def test_example_traces(applied, ocel, state):
+    derivation, results = applied
+    del results
+    objects = lg.get_example_traces("log", derivation, state, lg.ExampleTracesRequest(high_level="A"))
+    assert set(objects.handling_units) == {"c1", "c2", "s1"} and objects.n_visiting == 3
+    visits = lg.get_example_traces(
+        "log", derivation, state, lg.ExampleTracesRequest(high_level="A", view="visits", handling_units=["c1"])
+    )
+    assert visits.handling_units == ["c1"]
+    hovers = " ".join(str(tr.get("hovertext") or tr.get("customdata") or "") for tr in visits.figure["data"])
+    assert "e7" in hovers and "e13" not in hovers  # the excursion is in the visit trace, the later visit to T not

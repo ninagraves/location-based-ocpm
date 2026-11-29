@@ -14,6 +14,14 @@ All values are about the visits ν ∈ V_map at the selected location h (or ⊥)
 | Excursion targets | `excursion_targets` | where the excursions go, with and without vehicles |
 | Handling units present | `occupancy` | how many handling units are at h over time (entries +1, exits −1) |
 | Activities during visits | `visit_activities` | most frequent activities of the relations at h within the visits |
+| Events per visit | `visit_groups` | distribution of the relations of a visit (its length) |
+| Trace lengths | `trace_lengths` | the handling units visiting h by the length of their object trace and their number of visits |
+| Most frequent variants | `top_variants` | the most frequent visit-location sequences of the handling units visiting h |
+
+Several charts can be coloured by a second dimension (Nina, 2026-11-29), chosen in the chart's "colour by" menu
+(`COLOUR_OPTIONS`, `visit_groups`): the object type, whether the visit has excursions, whether it is vehicle-only
+(all its relations at h on vehicles) and whether it has a processing operation at h. All charts use every visit of
+V_map to h: they do not depend on the variants or the activities selected on the page.
 
 Example (running example, defaults, h = A): 3 visits (c1, c2, s1); c1's and c2's visits absorbed one excursion each
 (⟨e7, e8⟩ to B and T, ⟨e8⟩ to T), so "Excursions per visit" has 1 visit with 0 and 2 with 1, and "Excursion targets"
@@ -281,16 +289,166 @@ def visit_activities(resolved: VisitAnalysis, high_level: str | None, n: int = T
     )
 
 
+#: The second dimensions of the "colour by" menus: label -> column of `visit_groups` (None = one colour).
+COLOUR_OPTIONS: dict[str, str | None] = {
+    "nothing": None,
+    "object type": c.OBJECT_TYPE,
+    "excursions": "excursions",
+    "vehicle-only": "vehicle_only",
+    "processing": "processing",
+}
+
+
+def visit_groups(visits: pl.DataFrame, relations: pl.DataFrame) -> pl.DataFrame:
+    """The visits with the values of the "colour by" dimensions (`COLOUR_OPTIONS`) as labels.
+
+    Args:
+        visits: `visits_at`.
+        relations: Relations with hu and object_type.
+
+    Returns:
+        pl.DataFrame: `visits` with columns object_type, excursions ("with excursions" / "without excursions"),
+        vehicle_only ("vehicle-only" / "not vehicle-only"), processing ("with processing" / "without processing").
+    """
+    types = relations.select(c.HU, c.OBJECT_TYPE).unique(c.HU)
+    label = lambda condition, yes, no: pl.when(condition).then(pl.lit(yes)).otherwise(pl.lit(no))
+    return visits.join(types, on=c.HU, how="left").with_columns(
+        pl.col(c.OBJECT_TYPE).fill_null("?"),
+        label(pl.col("n_excursions").fill_null(0) > 0, "with excursions", "without excursions").alias("excursions"),
+        label(
+            (pl.col("n_vehicle_relations") == pl.col(v.N_AT_LOCATION)) & pl.col(v.HIGH_LEVEL).is_not_null(),
+            "vehicle-only",
+            "not vehicle-only",
+        ).alias("vehicle_only"),
+        label(pl.col("n_processing_at_location") > 0, "with processing", "without processing").alias("processing"),
+    )
+
+
+def trace_lengths(resolved: VisitAnalysis, relations: pl.DataFrame, high_level: str | None) -> pl.DataFrame:
+    """The handling units visiting the location: the length of their object trace (relations) and their number of
+    visits of V_map (anywhere) and to the location.
+
+    Returns:
+        pl.DataFrame: Columns hu, object_type, n_relations, n_visits, n_visits_here.
+    """
+    here = visits_at(resolved, high_level).group_by(c.HU).agg(pl.len().cast(pl.Int64).alias("n_visits_here"))
+    lengths = relations.group_by(c.HU).agg(pl.col(c.OBJECT_TYPE).first(), pl.len().cast(pl.Int64).alias("n_relations"))
+    visits = resolved.visits.group_by(c.HU).agg(pl.len().cast(pl.Int64).alias("n_visits"))
+    return (
+        here.join(lengths, on=c.HU, how="left")
+        .join(visits, on=c.HU, how="left")
+        .select(c.HU, pl.col(c.OBJECT_TYPE).fill_null("?"), "n_relations", "n_visits", "n_visits_here")
+        .sort(c.HU)
+    )
+
+
+def top_variants(resolved: VisitAnalysis, relations: pl.DataFrame, high_level: str | None, n: int = TOP) -> pl.DataFrame:
+    """The most frequent variants (visit-location sequences of V_map, ⊥ for unlocated visits) of the handling units
+    visiting the location, independent of the variants selected on the page.
+
+    Example (running example, defaults, h = A): c1 ⟨A, T⟩, c2 ⟨A, B⟩ and s1 ⟨A⟩ give three variants, once each.
+
+    Returns:
+        pl.DataFrame: Columns variant (locations joined by " → "), object_type, handling_units, share (of the
+        handling units visiting h); the `n` most frequent variants (over all types), by type.
+    """
+    visiting = visits_at(resolved, high_level).select(c.HU).unique()
+    types = relations.select(c.HU, c.OBJECT_TYPE).unique(c.HU)
+    sequences = (
+        resolved.visits.join(visiting, on=c.HU, how="semi")
+        .sort(c.HU, v.FIRST_POSITION)
+        .group_by(c.HU, maintain_order=True)
+        .agg(pl.col(v.HIGH_LEVEL).fill_null(BOTTOM).str.join(" → ").alias("variant"))
+        .join(types, on=c.HU, how="left")
+        .with_columns(pl.col(c.OBJECT_TYPE).fill_null("?"))
+    )
+    total = max(sequences.height, 1)
+    top = (
+        sequences.group_by("variant")
+        .agg(pl.len().alias("_n"))
+        .sort(["_n", "variant"], descending=[True, False])
+        .head(n)
+        .with_row_index("_rank")
+    )
+    return (
+        sequences.join(top, on="variant")
+        .group_by("_rank", "variant", c.OBJECT_TYPE)
+        .agg(pl.len().cast(pl.Int64).alias("handling_units"))
+        .with_columns((pl.col("handling_units") / total).alias("share"))
+        .sort("_rank", c.OBJECT_TYPE)
+        .drop("_rank")
+    )
+
+
 # endregion
 
 # region Figures
+
+
+def _ranked_values(frame: pl.DataFrame, column: str) -> list[str]:
+    """The values of a column, most frequent first (each chart ranks its own colours; Nina, 2026-11-13)."""
+    counts = frame.group_by(column).len().sort(["len", column], descending=[True, False])
+    return [str(x) for x in counts[column].to_list()]
+
+
+def coloured_figure(
+    frame: pl.DataFrame,
+    x: str,
+    kind: str = "histogram",
+    options: dict[str, str | None] = COLOUR_OPTIONS,
+    scale: float = 1.0,
+) -> go.Figure:
+    """A histogram (or a bar chart of counts per integer value, `kind="bar"`) of a column, with a "colour by" menu:
+    per option one stacked trace per value of its column, only those of the first option visible.
+
+    Example: the visit durations coloured by "object type" get one stacked histogram per type (coil, sheet).
+
+    Args:
+        frame: One row per item (e.g. `visit_groups`), with `x` and the columns of the options.
+        x: The column on the x axis.
+        kind: "histogram" (binned, shared bins) or "bar" (counts per value, for small integers).
+        options: Menu label -> column (None = one colour); options whose column is missing are left out.
+        scale: Divisor of the x values (e.g. 3600 for hours).
+
+    Returns:
+        go.Figure: The stacked chart with the menu (no menu if there is only one option).
+    """
+    options = {label: col for label, col in options.items() if col is None or col in frame.columns}
+    fig = go.Figure()
+    groups: list[int] = []
+    for label, col in options.items():
+        values = [None] if col is None else _ranked_values(frame, col)
+        for i, value in enumerate(values):
+            rows = frame if col is None else frame.filter(pl.col(col).cast(pl.String) == value)
+            colour = PRIMARY if col is None else CATEGORICAL[i % len(CATEGORICAL)]
+            name = "all" if col is None else value
+            visible = label == next(iter(options))
+            if kind == "bar":
+                counts = rows.group_by(x).len().sort(x)
+                fig.add_bar(x=counts[x].to_list(), y=counts["len"].to_list(), name=name, marker_color=colour, visible=visible, showlegend=col is not None)
+            else:
+                fig.add_histogram(x=(rows[x] / scale).to_list(), name=name, marker_color=colour, visible=visible, bingroup=1, nbinsx=20, showlegend=col is not None)
+        groups.append(len(values))
+    fig.update_layout(barmode="stack")
+    if len(options) > 1:
+        buttons, start = [], 0
+        total = sum(groups)
+        for (label, _), size in zip(options.items(), groups):
+            visible = [start <= i < start + size for i in range(total)]
+            buttons.append(dict(label=label, method="restyle", args=[{"visible": visible}]))
+            start += size
+        fig.update_layout(
+            updatemenus=[dict(buttons=buttons, x=1, xanchor="right", y=1.18, yanchor="top", showactive=True, pad=dict(r=2, t=2))],
+            annotations=[dict(text="colour by", x=1, xref="paper", xanchor="right", xshift=-120, y=1.15, yref="paper", yanchor="top", showarrow=False, font=dict(size=11))],
+        )
+    return fig
 
 
 def _layout(figure: go.Figure, x: str, y: str, height: int = 260) -> go.Figure:
     """Common layout of the profile charts."""
     figure.update_layout(
         height=height,
-        margin=dict(l=50, r=10, t=10, b=40),
+        margin=dict(l=50, r=10, t=40 if figure.layout.updatemenus else 10, b=40),
         xaxis_title=x,
         yaxis_title=y,
         bargap=0.15,
@@ -299,9 +457,12 @@ def _layout(figure: go.Figure, x: str, y: str, height: int = 260) -> go.Figure:
     return figure
 
 
-def excursion_figure(counts: pl.DataFrame) -> go.Figure:
-    """Bar chart of `excursion_counts`."""
-    fig = go.Figure(go.Bar(x=counts["n_excursions"].to_list(), y=counts["visits"].to_list(), marker_color=PRIMARY))
+def excursion_figure(groups: pl.DataFrame) -> go.Figure:
+    """Stacked bar chart of the visits by number of excursions (`visit_groups`), with a "colour by" menu (the
+    "excursions" option is left out, it would only repeat the x axis)."""
+    options = {k: col for k, col in COLOUR_OPTIONS.items() if col != "excursions"}
+    frame = groups.with_columns(pl.col("n_excursions").fill_null(0).cast(pl.Int64))
+    fig = coloured_figure(frame, "n_excursions", "bar", options)
     fig.update_xaxes(dtick=1)
     return _layout(fig, "excursions per visit", "visits")
 
@@ -317,11 +478,55 @@ def shift_figure(counts: pl.DataFrame) -> go.Figure:
     return _layout(fig, "shifts per visit", "visits")
 
 
-def duration_figure(durations: pl.DataFrame, title: str = "visit duration") -> go.Figure:
-    """Histogram of durations in seconds (`visit_durations`, `excursion_times`), in a readable unit."""
+def duration_figure(
+    durations: pl.DataFrame, title: str = "visit duration", options: dict[str, str | None] = COLOUR_OPTIONS
+) -> go.Figure:
+    """Histogram of durations in seconds (`visit_groups`, `excursion_times`), in a readable unit, with a "colour by"
+    menu of the options whose columns are present."""
     unit, size = time_unit(durations["seconds"])
-    fig = go.Figure(go.Histogram(x=(durations["seconds"] / size).to_list(), marker_color=PRIMARY, nbinsx=20))
+    fig = coloured_figure(durations, "seconds", "histogram", options, scale=size)
     return _layout(fig, f"{title} ({unit})", "visits")
+
+
+def events_figure(groups: pl.DataFrame) -> go.Figure:
+    """Histogram of the relations per visit (`visit_groups`), with a "colour by" menu."""
+    fig = coloured_figure(groups, v.N_RELATIONS, "histogram")
+    return _layout(fig, "events (relations) per visit", "visits")
+
+
+def trace_lengths_figure(lengths: pl.DataFrame) -> go.Figure:
+    """Histogram of the object-trace lengths of the visiting handling units (`trace_lengths`) by object type, with the
+    median of the relations and of the visits per handling unit in the title line."""
+    fig = coloured_figure(lengths, "n_relations", "histogram", {"object type": c.OBJECT_TYPE, "nothing": None})
+    if lengths.height:
+        fig.add_annotation(
+            text=f"median: {lengths['n_relations'].median():g} relations, {lengths['n_visits'].median():g} visits "
+            f"({lengths['n_visits_here'].median():g} here) per handling unit",
+            x=0, xref="paper", xanchor="left", y=1.15, yref="paper", yanchor="top", showarrow=False, font=dict(size=11),
+        )
+    fig.update_layout(margin=dict(t=40))
+    return _layout(fig, "relations in the object trace", "handling units")
+
+
+def variants_figure(rows: pl.DataFrame, max_label: int = 60) -> go.Figure:
+    """Horizontal stacked bars of `top_variants` (one colour per object type), most frequent at the top; long
+    variants are shortened in the axis label and shown in full on mouse-over."""
+    order = rows.group_by("variant", maintain_order=True).agg(pl.col("handling_units").sum())["variant"].to_list()
+    short = {x: x if len(x) <= max_label else x[: max_label // 2 - 1] + " … " + x[-(max_label // 2 - 2):] for x in order}
+    fig = go.Figure()
+    for i, t in enumerate(_ranked_values(rows, c.OBJECT_TYPE)):
+        part = rows.filter(pl.col(c.OBJECT_TYPE) == t)
+        fig.add_bar(
+            x=part["handling_units"].to_list(),
+            y=[short[x] for x in part["variant"].to_list()],
+            customdata=list(zip(part["variant"].to_list(), part["share"].to_list())),
+            hovertemplate="%{customdata[0]}<br>%{x} handling units (%{customdata[1]:.0%})<extra>" + str(t) + "</extra>",
+            orientation="h",
+            name=str(t),
+            marker_color=CATEGORICAL[i % len(CATEGORICAL)],
+        )
+    fig.update_layout(barmode="stack", yaxis=dict(categoryorder="array", categoryarray=[short[x] for x in order][::-1]))
+    return _layout(fig, "handling units", "", height=max(220, 80 + 26 * max(len(order), 1)))
 
 
 def visits_per_hu_figure(counts: pl.DataFrame) -> go.Figure:
@@ -391,16 +596,22 @@ def location_profile(
         tuple: `key_numbers` and a list of (id, title, description, figure), in the order of the module docstring.
     """
     visits = visits_at(resolved, high_level)
-    excursions = excursion_times(resolved, relations, high_level)
+    groups = visit_groups(visits, relations)
+    by_visit = groups.select(v.VISIT_ID, c.OBJECT_TYPE, "vehicle_only", "processing")
+    excursions = excursion_times(resolved, relations, high_level).join(by_visit, on=v.VISIT_ID, how="left")
+    excursion_options = {k: col for k, col in COLOUR_OPTIONS.items() if col != "excursions"}
     charts = [
-        ("excursions", "Excursions per visit", "Visits by their number of absorbed excursions.", excursion_figure(excursion_counts(visits))),
+        ("excursions", "Excursions per visit", "Visits by their number of absorbed excursions.", excursion_figure(groups)),
         ("shifts", "Shifts per visit", "Visits by their number of internal shifts (between locations of the same high-level location) and external shifts (absorbed moves away and back).", shift_figure(shift_counts(visits))),
-        ("durations", "Visit durations", "Distribution of the durations of the visits (entry to exit).", duration_figure(visit_durations(visits))),
+        ("durations", "Visit durations", "Distribution of the durations of the visits (entry to exit).", duration_figure(groups)),
         ("per_hu", "Visits per handling unit", "Handling units by their number of visits to the location, per object type.", visits_per_hu_figure(visits_per_hu(visits, relations))),
         ("entries_exits", "Entries and exits", "Where the handling units come from and go to: the previous and the next visit (excursions are part of the visit, so they do not count).", entries_exits_figure(entries_and_exits(resolved, high_level))),
-        ("excursion_times", "Time on excursions", "Per visit with excursions: the time spent on them (from the first excursion event to the event moving the handling unit back).", duration_figure(excursions, "time on excursions")),
+        ("excursion_times", "Time on excursions", "Per visit with excursions: the time spent on them (from the first excursion event to the event moving the handling unit back).", duration_figure(excursions, "time on excursions", excursion_options)),
         ("targets", "Excursion targets", "Where the excursions go (an excursion counts once per location it reaches), with and without vehicles.", targets_figure(excursion_targets(resolved, high_level, vehicles))),
         ("occupancy", "Handling units present", "How many handling units are at the location over time (entry +1, exit −1).", occupancy_figure(occupancy(visits))),
         ("activities", "Activities during visits", "Most frequent activities of the relations at the location within its visits (excursions left out); processing operations in pink.", activities_figure(visit_activities(resolved, high_level))),
+        ("events", "Events per visit", "Distribution of the number of relations of a visit (from entry to exit, excursions included).", events_figure(groups)),
+        ("trace_lengths", "Trace lengths", "The handling units visiting the location by the length of their whole object trace (relations); the medians of the relations and of the visits per handling unit above the chart.", trace_lengths_figure(trace_lengths(resolved, relations, high_level))),
+        ("variants", "Most frequent variants", "The most frequent visit-location sequences of the handling units visiting the location (all their visits of V_map, ⊥ for unlocated visits), independent of the variants selected on the page.", variants_figure(top_variants(resolved, relations, high_level))),
     ]
     return key_numbers(resolved, high_level), charts
