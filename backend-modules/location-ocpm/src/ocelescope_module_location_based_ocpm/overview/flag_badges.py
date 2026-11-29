@@ -83,8 +83,9 @@ FLAGS = {
     "F9": (
         "Unlocated processing",
         "events",
-        "Processing operations with a handling unit without a location. Location-based analyses (waiting times, "
-        "visit strategies) only use located processing operations.",
+        "Processing operations with a handling unit without a location. For this handling unit they lie in a visit "
+        "to ⊥ or in an excursion, never at a high-level location (e.g. the processing criterion of the global "
+        "strategies does not count them).",
     ),
     "F10": (
         "Vehicle and storage unit",
