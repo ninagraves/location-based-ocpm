@@ -19,6 +19,15 @@ Settings bar (`settings-bar.md`; the level and "Transformation events are proces
 The view is fitted to the graph when it changes, but never enlarged beyond 100 %, so a small graph is not blown up.
 The page ignores the overview page's filter bar and has no filters beyond its own settings (Nina, 2026-11-14: not for now). It uses the configuration for the handling units HU, the movement events M and the processing operations P (tie order); it does not use locations yet.
 
+## 0. Nodes: activities or locations (Nina, 2026-11-29; draft)
+The switch **Nodes** left of the event categories shows either the activity graph (default, everything below) or the **location DFG**: one node per location, where consecutive events of a handling unit at the same location form one node occurrence (a *location run*; ⊥ = unlocated).
+- ℓ follows the settings bar's Locations: low = $loc^k$, high = $hl^k$.
+- A location run is a maximal infix of $otrace(hu)$ at the same ℓ, i.e., a maximal visit for the identity with $\kappa_{max} = 0$; it does not depend on the visit settings.
+- Only handling units have locations, so only their object types can be selected; the event categories do not apply; the activity list selects locations. "Save to session" saves the model only (the log needs real events).
+- Each kind keeps its own settings (page state `dfg.v6.<log>` and `dfg.locations.v1.<log>`).
+- Example (c1, Level 3, low): A1 (e3, e4), A2 (e5), B1 (e7), T (e8), A2 (e9, e11), T (e13, e14), i.e., ▶ → A1 → A2 → B1 → T → A2 → T → ■.
+- Code: `dfg/location_runs.py` (`location_runs`, `location_frames`: a `LogFrames` with one synthetic event per run, so the whole pipeline is reused), `DfgRequest.nodes`, `dfg_routes.node_location`, `_frames_for` (cache per derivation key and ℓ); frontend `DfgPage` and `DfgWorkbench` in `routes/DirectlyFollowsGraph.tsx` (the workbench is also used by the page "Location graph"). Tests: `tests/test_location_graph.py::test_location_runs_dfg`.
+
 ## 1. What the graph shows
 For a log with object types $OT$, the user selects $OT_{sel} \subseteq OT$ (default: the object types that contain handling units).
 **Considered objects** $O_{ot}$ of a selected type $ot$: its handling units if $ot$ contains handling units (with HU given as object types: all objects of $ot$; with a HU table: only the listed objects of $ot$), otherwise all objects of $ot$.

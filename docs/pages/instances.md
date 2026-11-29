@@ -4,12 +4,13 @@ Status: suggestion (Nina 2026-11-14: "an instance page with HU overviews on the 
 User-facing description with a step-by-step example: `overview/module/Instance Page.md` (outside this repo).
 Demo: `notebooks/instances.ipynb`.
 
-The page has no sidebar: five cards one below the other (HU profile, Object traces, Lineage, Object graph, HU timeline; the object traces right below the HU profile, Nina 2026-11-20), every chart with its own settings row above it.
+The page has no sidebar: six cards one below the other (HU profile, Object traces, Lineage, Object graph, HU timeline, Visit traces; the object traces right below the HU profile, Nina 2026-11-20), every chart with its own settings row above it.
 It ignores the filter bar of the overview page.
 Between the HU profile and the charts, the selection bar ("Selected (n):", one removable pill per selected handling unit, "Clear") sticks to the top of the window once scrolled to (CSS `position: sticky` below the app header; Nina 2026-11-20), so the selection stays visible and editable while looking at the charts.
 In the lineage and the object graph, double-clicking the **name** of a handling unit (its id, dotted underline) selects it, or unselects it if it is selected; double-clicking an event, another object or the rest of a box does nothing, so the object graph's boxes are dragged by any point as before (Nina 2026-11-20; `onDoubleClick` on the name, `toggle` in `routes/Instances.tsx`). A single click does nothing, and double-clicking does not zoom.
 The graph canvases (lineage, object graph) can be made taller by dragging their bottom-right corner (CSS `resize: vertical`; Nina 2026-11-15).
-All values use the low-level location $loc = loc^k$ of the level chosen in the settings bar (and $\widehat{hl} = agg(loc)$, the identity in Locations: low, so the high-level columns and band then repeat the locations); visits are not used (`settings-bar.md`).
+All values use the low-level location $loc = loc^k$ of the level chosen in the settings bar (and $\widehat{hl} = agg(loc)$), except the section "Visits" below, which uses V_max and V_map of the settings bar (`settings-bar.md`, section "Visits").
+Since 2026-11-29 the derivation keeps agg in Locations: low as well, so the profile's "High-level locations" column now counts the provided high-level locations in both modes.
 
 ## HU profile
 
@@ -81,6 +82,27 @@ Sort by any scalar column (`profile.SORTABLE`; nulls last, ties by id), 10/25/50
 - Client-side paging (all rows to the browser): rejected for logs with hundreds of thousands of handling units.
 - A module-specific table resource for "save to session": not used, Ocelescope's OCEL Mapping already holds values per object and other plugins can read it.
 - Times per visit or per high-level location: not used, the brief asks for low-level locations only.
+
+## Visits (Nina, 2026-11-29: "Add information on visits to the instance page"; draft)
+
+### What it shows
+- **Column group "Visits"** of the HU profile (shown once the visits are computed in the background; until then the table says so and asks again every 1.5 s): from V_max *Maximal visits*, *Contained*, *Overlapping*; from V_map *Visits*, *Interrupted* (visits that absorbed an excursion), *Excursions*, *Native relations* (relations at their own high-level location), *Native share*, *Internal shifts*, *External shifts*, *Visited locations* (distinct high-level locations, ⊥ not counted), *Visits to ⊥*, *Longest visit*, *Main location* (where the handling unit spends the most time). All sortable, filterable and exportable like the other columns.
+- **Unfolded row**, part "Visits": the visits of V_map (v1, v2, … with location, first and last event, duration, native relations, excursions, shifts; hover: entry and exit time, kind, low-level locations, the maximal visit it came from) and of V_max (m1, m2, … with "interrupted", "in m1" (contained in), "overlaps m3").
+- **Card "Visit traces"** for the selected handling units: per handling unit its relations at ℓ (markers), its high-level locations (ribbon), the maximal visits (dashed outlines, switchable) and V_map (filled bars); x axis trace position, event order or time (`resources/trace-figure.md`).
+
+### Example (defaults)
+c1: 3 maximal visits (A e3–e11, B e7 contained in A, T e8–e14 overlapping A), 2 visits in V_map (A e3–e11 absorbing ⟨e7, e8⟩, T e13–e14), 1 interrupted visit, 1 excursion, 7 of 9 relations native (78 %), 1 internal shift (A1 → A2), 1 external shift, main location A (10 h).
+
+### Where it lives in the code
+- Backend: `instances/visit_profile.py` (`VISIT_COLUMNS` with the meaning of every column, `visit_profile`, `hu_visits`, `figure_visits`, `visit_trace_figure`); `instances/profile.py` (`with_visit_columns`, `available_filters`; the visit columns are in `SORTABLE`); `instance_routes.py` (`profile_for_page`: joins the visit columns once `visit_jobs.ready_visits` has them, cached by derivation key and visit key; `HuProfilePage.visits` carries the visit status; filters and sorting on visit columns wait until then); `visit_routes.py` (`getHuVisits`, `getVisitTraces`).
+- Frontend: `components/HuProfileTable.tsx` (`VISIT_SPECS`, `VisitParts`, polling via `refetchInterval`), `components/VisitTracesChart.tsx`, `routes/Instances.tsx`.
+- Tests: `tests/test_visit_jobs.py`.
+
+### How to change it
+A new visit column: compute it in `visit_profile`, add it to `VISIT_COLUMNS` (and `HuProfileRow`), then a spec in `VISIT_SPECS`.
+
+### Alternatives
+Computing the visit columns with the rest of the profile: the table would wait for the visits on every derivation; joining them when ready keeps the table instant.
 
 ## Lineage
 
