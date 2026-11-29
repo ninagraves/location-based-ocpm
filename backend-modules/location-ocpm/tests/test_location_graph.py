@@ -1,0 +1,115 @@
+"""Location graph (`location_graph/`, `location_graph_routes.py`) and the location DFG of the DFG page
+(`dfg/location_runs.py`), on the running example with its configuration file and the default visit settings
+(ℓ = loc, provided agg, κ_max = 2, S5 with λ = 0.75).
+
+V_map: c1 ⟨A (e3–e11, excursion ⟨e7, e8⟩), T⟩; c2 ⟨A (excursion ⟨e8⟩), B⟩; c3 ⟨T, B⟩; c4 ⟨B⟩; c5 ⟨⊥⟩; s1 ⟨A⟩.
+"""
+
+import polars as pl
+import pytest
+
+from ocelescope_module_location_based_ocpm import configuration_routes as routes
+from ocelescope_module_location_based_ocpm import dfg_routes, location_graph_routes as lg, visit_jobs
+from ocelescope_module_location_based_ocpm.dfg.graph import DfgRequest, directly_follows_graph
+from ocelescope_module_location_based_ocpm.dfg.location_runs import location_frames, location_runs
+from ocelescope_module_location_based_ocpm.global_settings import SettingsUpdate
+from ocelescope_module_location_based_ocpm.location_graph.profile import (
+    entries_and_exits,
+    excursion_targets,
+    excursion_times,
+    location_profile,
+    occupancy,
+    visits_at,
+)
+from ocelescope_module_location_based_ocpm.location_graph.sequences import location_graph_frames, visit_location_sequences
+from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import visit_relations_at
+from ocelescope_module_location_based_ocpm.settings_routes import update_settings
+
+from test_global_settings import context_config, session, state  # noqa: F401 - fixtures
+
+
+@pytest.fixture
+def applied(ocel, session, state, context_config, tmp_path, monkeypatch):  # noqa: F811
+    """The running example with its configuration applied and the visits computed."""
+    monkeypatch.setattr(visit_jobs, "STORE_DIR", tmp_path)
+    routes.apply_config("log", context_config, ocel, session, state)
+    derivation = routes.current_derivation("log", ocel, session, state)
+    return derivation, visit_jobs.current_visits(state, "log")
+
+
+def sequence(steps: pl.DataFrame, hu: str) -> list[str]:
+    """The visit-location sequence of one handling unit."""
+    return steps.filter(pl.col("hu") == hu)["node"].to_list()
+
+
+def test_visit_location_sequences(applied):
+    _, results = applied
+    visits, relations = results.resolved.visits, results.mapping.relations
+    drop = visit_location_sequences(visits, relations, "drop")
+    assert sequence(drop.steps, "c1") == ["A", "T"] and sequence(drop.steps, "c2") == ["A", "B"]
+    assert "c5" in drop.dropped and sequence(drop.steps, "c5") == []
+    assert sequence(visit_location_sequences(visits, relations, "bottom").steps, "c5") == ["⊥"]
+    project = visit_location_sequences(visits, relations, "project")
+    assert sequence(project.steps, "c5") == [] and project.dropped == ["c5"]
+
+
+def test_location_graph_arcs(applied):
+    _, results = applied
+    frames = location_graph_frames(visit_location_sequences(results.resolved.visits, results.mapping.relations))
+    graph = directly_follows_graph(frames, None, activities=None, stay=False)
+    arcs = {(a.object_type, a.source, a.target) for a in graph.arcs}
+    assert ("coil", "A", "T") in arcs and ("coil", None, "A") in arcs
+
+
+def test_visit_dfg_removes_excursions_and_the_return(applied):
+    _, results = applied
+    without = visit_relations_at(results.resolved, "A", include_excursions=False)
+    with_ = visit_relations_at(results.resolved, "A", include_excursions=True)
+    c1 = lambda rows: rows.filter(pl.col("hu") == "c1")["event"].to_list()  # noqa: E731
+    assert c1(with_) == ["e3", "e4", "e5", "e7", "e8", "e9", "e11"]
+    assert c1(without) == ["e3", "e4", "e5", "e11"]  # e7, e8 excursion; e9 moved it back
+    assert set(without["visit_object"]) == {"c1 · v1", "c2 · v1", "s1 · v1"}
+
+
+def test_location_profile_data(applied):
+    _, results = applied
+    assert visits_at(results.resolved, "A").height == 3
+    targets = excursion_targets(results.resolved, "A", vehicles={"T"})
+    everything = dict(targets.filter(pl.col("variant") == "all").select("target", "excursions").iter_rows())
+    assert everything == {"T": 2, "B": 1}
+    assert targets.filter(pl.col("variant") == "without vehicles")["target"].to_list() == ["B"]
+    flows = entries_and_exits(results.resolved, "A")
+    assert dict(flows.filter(pl.col("direction") == "to").select("location", "visits").iter_rows()) == {"T": 1, "B": 1, "■ end of trace": 1}
+    times = excursion_times(results.resolved, results.mapping.relations, "A")
+    assert times.filter(pl.col("hu") == "c1")["seconds"].to_list() == [2 * 3600.0]  # e7 at 7:00, back with e9 at 9:00
+    assert occupancy(visits_at(results.resolved, "A"))["present"].max() >= 1
+    numbers, charts = location_profile(results.resolved, results.mapping.relations, "A", {"T"})
+    assert numbers["n_visits"] == 3 and numbers["n_excursions"] == 2 and len(charts) == 9
+
+
+def test_routes(applied, state):  # noqa: F811
+    derivation, _ = applied
+    graph = lg.get_location_graph("log", derivation, state, lg.LocationGraphRequest())
+    assert {a.activity for a in graph.activities} <= {"A", "B", "T"} and graph.dropped_handling_units == 1
+    bottom = lg.get_location_graph("log", derivation, state, lg.LocationGraphRequest(unlocated="bottom", variant_threshold=100, activities={"coil": ["A", "B", "T", "⊥"]}))
+    assert "⊥" in {a.activity for a in bottom.activities}
+    visits = lg.get_visit_dfg("log", derivation, state, lg.VisitDfgRequest(high_level="A", variant_threshold=100, excluded_categories=[]))
+    assert visits.visits == 3 and visits.activities
+    profile = lg.get_location_profile("log", derivation, state, lg.LocationProfileRequest(high_level="A"))
+    assert profile.key_numbers.n_visits == 3 and all(chart.figure["data"] for chart in profile.charts)
+
+
+def test_location_runs_dfg(applied, ocel, session, state):  # noqa: F811
+    derivation, _ = applied
+    runs = location_runs(derivation.relations, derivation.loc)
+    assert runs.filter(pl.col("hu") == "c1")["location"].to_list() == ["A1", "A2", "B1", "T", "A2", "T"]
+    request = DfgRequest(nodes="locations", variant_threshold=100)
+    graph = dfg_routes.get_directly_follows_graph("log", ocel, derivation, state, request)
+    assert {a.activity for a in graph.activities} <= {"A1", "A2", "B1", "T", "⊥"}
+    assert {a.object_type for a in graph.object_types if a.selected} == {"coil", "slab"}
+    update_settings("log", SettingsUpdate(location_mode="high"), ocel, session, state)
+    derivation = routes.current_derivation("log", ocel, session, state)
+    high = dfg_routes.get_directly_follows_graph("log", ocel, derivation, state, request)
+    assert {a.activity for a in high.activities} <= {"A", "B", "T", "⊥"}
+    frames = location_frames(runs, derivation.relations.select(pl.col("hu").alias("object"), "object_type").unique())
+    assert frames.categories is None and frames.events.height == runs.height
