@@ -1,13 +1,15 @@
 """All visit results in one call, for the maximal visits or for ANY set of visits (e.g. a mapping set).
 
 - `analyse_visit_set(relations, visits, ...)`: everything that is defined for a set of visits: properties
-  (kinds, trivial, contained, overlapping, excursions), the set properties and metrics, stops, transfers and
-  shifts, dwell times and time spent at locations, the transfer and processing aggregations, optionally the
-  waiting times, and one overview row per visit.
+  (trivial, interrupted, contained, overlapping, excursions), the set properties (disjoint, hl-disjoint,
+  covering), stops, transfers and shifts, dwell times and time spent at locations, the RQ-H1 check and,
+  optionally, the waiting times.
 - `analyse_visits(relations, ...)`: derives the maximal visits V_max first and then runs
   `analyse_visit_set` on them.
 For a mapping set use `visit_mapping.pipeline.analyse_mapping`, which passes the mapping to
 `analyse_visit_set`.
+The set metrics, the visit overview, the time inside / outside hl and the agreement under vl_V are archived
+(`archive/README.md`).
 """
 
 from collections.abc import Collection, Mapping
@@ -18,28 +20,18 @@ import polars as pl
 
 from ..waiting_times.pipeline import WaitingAnalysis, analyse_waiting_times
 from . import columns as v
-from .context import naming_clashes
-from .dwell import add_dwell_times, time_inside_outside, time_spent
+from .dwell import add_dwell_times, time_spent
 from .excursions import excursions
 from .maximal import derive_maximal_visits, visit_relations, visit_table
 from .order import processing_flag
-from .overview import (
-    processing_statistics,
-    transfer_relations,
-    transfer_statistics,
-    transfer_targets,
-    visit_overview,
-)
 from .properties import (
-    rq4_violations,
-    set_metrics,
+    rq_h1_violations,
     set_properties,
     visit_pairs,
     visit_properties,
     with_positions,
 )
 from .shifts import add_stops, shift_summary, transfers
-from .visit_location import agreement_changes, agreement_metrics
 
 
 @dataclass
@@ -55,50 +47,28 @@ class VisitAnalysis:
         visit_relations: One row per visit and relation r ∈ R(ν), with at_location, on_vehicle, is_stop,
             is_processing_event and dwell_time.
         transfers: One row per transfer μ_j (`shifts.transfers`).
-        naming_clashes: Flag: unmapped locations whose name is also a provided high-level location
-            (`context.naming_clashes`); empty if there are none.
         excursions: One row per excursion (`excursions.excursions`).
         pairs: Contained and overlapping pairs of visits (`properties.visit_pairs`).
         set_properties: Per handling unit: disjoint, hl-disjoint, covering (`properties.set_properties`).
-        set_metrics: One row with the set metrics (`properties.set_metrics`).
-        set_metrics_per_hu: The same per handling unit.
         time_at_locations: Per visit and low-level location: time spent there (`dwell.time_spent`).
         time_at_high_levels: Per visit and high-level location: time spent there.
-        transfer_statistics: Per visit and transfer category (`overview.transfer_statistics`).
-        transfer_targets: Per visit, category and vehicle / external hl (`overview.transfer_targets`).
         waiting: The waiting-time results on these visits (`waiting_times.pipeline.analyse_waiting_times`);
             None if not computed.
-        processing_statistics: Per visit and processing activity (`overview.processing_statistics`); empty
-            without waiting times.
-        overview: One row per visit with all overview columns (`overview.visit_overview`).
-        rq4_violations: Flag (RQ4): relations of a handling unit with the same timestamp at different
-            high-level locations (`properties.rq4_violations`); empty if RQ4 holds.
-        agreement: One row per event: agreement under \\hat{hl} and under the visit mapping vl_V, and its
-            change (`visit_location.agreement_changes`); None if the set is not disjoint and covering (e.g. V_max).
-        agreement_metrics: One row with p^e_agr, N^e_agr,lost, N^e_agr,gain (`visit_location.agreement_metrics`);
-            None like `agreement`.
+        rq_h1_violations: Flag (RQ-H1): relations of a handling unit with the same timestamp at different
+            high-level locations (`properties.rq_h1_violations`); empty if RQ-H1 holds.
     """
 
     relations: pl.DataFrame
     visits: pl.DataFrame
     visit_relations: pl.DataFrame
     transfers: pl.DataFrame
-    naming_clashes: pl.DataFrame
     excursions: pl.DataFrame
     pairs: pl.DataFrame
     set_properties: pl.DataFrame
-    set_metrics: pl.DataFrame
-    set_metrics_per_hu: pl.DataFrame
     time_at_locations: pl.DataFrame
     time_at_high_levels: pl.DataFrame
-    transfer_statistics: pl.DataFrame
-    transfer_targets: pl.DataFrame
     waiting: WaitingAnalysis | None
-    processing_statistics: pl.DataFrame
-    overview: pl.DataFrame
-    rq4_violations: pl.DataFrame
-    agreement: pl.DataFrame | None = None
-    agreement_metrics: pl.DataFrame | None = None
+    rq_h1_violations: pl.DataFrame
 
 
 def analyse_visit_set(
@@ -108,9 +78,7 @@ def analyse_visit_set(
     vehicles: Collection[str] = (),
     processing: Collection[str] | None = None,
     storage_units: Collection[str] = (),
-    vehicles_outside_external: bool = False,
     with_waiting_times: bool = True,
-    agg: Mapping[str, str] | None = None,
     **waiting_options,
 ) -> VisitAnalysis:
     """Everything defined for a set of visits, for any set: V_max, a mapping set or a hand-written one.
@@ -125,9 +93,7 @@ def analyse_visit_set(
         vehicles: The set V.
         processing: The processing operations P as event ids; None = the transformation events T.
         storage_units: The set W (for the waiting times).
-        vehicles_outside_external: DD-S1 (`shifts.transfer_category`); default False.
         with_waiting_times: Also compute the waiting times on these visits (default True).
-        agg: Location mapping, only for the naming-clash flag.
         **waiting_options: Further options of `waiting_times.pipeline.analyse_waiting_times` (e.g.
             storage_removals_reset, zero_wait_at_removal, processing_duration).
 
@@ -156,13 +122,10 @@ def analyse_visit_set(
     found = excursions(vrel)
     pairs = visit_pairs(table)
     props = visit_properties(table, vrel, found, location)
-    transfer_frame = transfers(vrel, location, vehicles_outside_external)
+    transfer_frame = transfers(vrel, location)
     with_shifts = props.join(
         shift_summary(vrel, transfer_frame, location), on=v.VISIT_ID, how="left"
     )
-    statistics = transfer_statistics(transfer_frame)
-    targets = transfer_targets(transfer_relations(vrel, transfer_frame), location)
-    inside = time_inside_outside(vrel, table)
     waiting = None
     if with_waiting_times:
         waiting = analyse_waiting_times(
@@ -173,50 +136,18 @@ def analyse_visit_set(
             storage_units=storage_units,
             **waiting_options,
         )
-        per_activity = processing_statistics(waiting.waiting_times)
-    else:
-        per_activity = pl.DataFrame(
-            schema={
-                v.VISIT_ID: pl.Int64,
-                "activity": pl.String,
-                "n_operations": pl.Int64,
-            }
-        )
-    overview = visit_overview(
-        with_shifts,
-        inside,
-        statistics,
-        waiting.summary if waiting is not None else None,
-        per_activity if waiting is not None else None,
-    )
-    try:
-        agreement = agreement_changes(rel, table)
-    except ValueError:  # vl_V is only defined for disjoint and covering sets
-        agreement = None
-    locations = rel.select(pl.col(location).drop_nulls().unique()).to_series().to_list()
     return VisitAnalysis(
         relations=rel,
         visits=with_shifts.sort(v.VISIT_ID),
         visit_relations=vrel,
         transfers=transfer_frame,
-        naming_clashes=naming_clashes(locations, agg),
         excursions=found,
         pairs=pairs,
         set_properties=set_properties(table, vrel, rel, pairs),
-        set_metrics=set_metrics(table, vrel, rel),
-        set_metrics_per_hu=set_metrics(table, vrel, rel, by_hu=True),
         time_at_locations=time_spent(vrel, location),
         time_at_high_levels=time_spent(vrel, v.HIGH_LEVEL),
-        transfer_statistics=statistics,
-        transfer_targets=targets,
         waiting=waiting,
-        processing_statistics=per_activity,
-        overview=overview,
-        rq4_violations=rq4_violations(rel),
-        agreement=agreement,
-        agreement_metrics=agreement_metrics(agreement)
-        if agreement is not None
-        else None,
+        rq_h1_violations=rq_h1_violations(rel),
     )
 
 
@@ -230,7 +161,6 @@ def analyse_visits(
     ignore_vehicles: bool = False,
     max_excursion_duration: timedelta | None = None,
     count_timestamps: bool = False,
-    vehicles_outside_external: bool = False,
     storage_units: Collection[str] = (),
     with_waiting_times: bool = True,
     **waiting_options,
@@ -253,8 +183,6 @@ def analyse_visits(
             event back at hl), only in addition to κ; None = no limit.
         count_timestamps: DD-V1. True = κ limits the distinct timestamps of an excursion instead of its
             events (`maximal.add_gaps`); default False.
-        vehicles_outside_external: DD-S1. True = a transfer with a relation outside hl is an external shift,
-            also if it is only on vehicles; default False (`shifts.transfer_category`).
         storage_units: The set W (for the waiting times).
         with_waiting_times: Also compute the waiting times (default True).
         **waiting_options: Further options of `waiting_times.pipeline.analyse_waiting_times`.
@@ -282,8 +210,6 @@ def analyse_visits(
         vehicles,
         processing,
         storage_units,
-        vehicles_outside_external,
         with_waiting_times,
-        agg,
         **waiting_options,
     )

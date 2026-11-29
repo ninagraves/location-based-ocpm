@@ -1,7 +1,7 @@
 # Location derivation
 
 Derives, for every hu-event relation, where the handling unit is (current location) and where it was before (previous location), plus agreement, locatedness and flags.
-Concept: `overview/Deriving Locations.md` (outside this repo); section names below refer to it. The location context (high-level locations, vehicles, storage units, processing operations) and the flags F6-F10 come from `overview/module/Module Overview.md`, "Update Overview Page", and `overview/concepts/Visit Mappings.md`, "Specific new notations".
+Concept: `overview/concepts/Deriving Locations.md` (outside this repo); section names below refer to it. G-AS1 to G-AS3, locatedness and agreement are in `overview/concepts/General Concepts and Notations.md`. The location context (high-level locations, vehicles, storage units, processing operations) and the flags F6-F10 come from `overview/module/Module Overview.md`, "Update Overview Page", and `overview/concepts/General Concepts and Notations.md`, "Setting Notations".
 Code: package `backend-modules/location-ocpm/src/ocelescope_module_location_based_ocpm/derivation/` (paths below are relative to it).
 Tests: `backend-modules/location-ocpm/tests/` against `data/running_example/` (run `uv run pytest`).
 
@@ -132,7 +132,7 @@ Agreement (`agreement.py`):
 
 Example: `data/running_example/expected/agreement.csv`; e.g. e14 at Level 1: c1 T, c3 B1 → fully located, disagreeing, eloc ⊥. All functions are demonstrated in `notebooks/location_derivation.ipynb`, section 6.
 
-## 6. Flags (concept section "Flags (whole log)")
+## 6. Flags (F1 to F4 from the earlier concept section "Flags (whole log)", F5a and F5b from G-AS3)
 
 All at the selected level; the whole log.
 
@@ -142,15 +142,18 @@ All at the selected level; the whole log.
 | F2 Never located | `f2_never_located` | handling units | c4, c5 |
 | F3 Mixed pickup | `f3_mixed_pickup` | events | e8 |
 | F4 Location gap | `f4_location_gap` (`f4_location_gaps` lists the gaps) | handling units | c1 (e13: A2 ⇢ A1) |
-| F5 Movement disagreement | `f5_movement_disagreement` | events, with kind a / b | e7 (a), e11 (b) |
+| F5a Location change without movement (G-AS3) | `f5a_location_change_without_movement` | hu-event relations $(e, hu)$ with $e \notin M$, $ploc^k, loc^k \neq \bot$, $ploc^k \neq loc^k$ | (e7, c1): A2 ⇢ B1 |
+| F5b Movement without location change (G-AS3) | `f5b_movement_without_location_change` | movement events at which no handling unit changes ($ploc^k = loc^k$ for all) | e11 |
 | F6 Naming clash | `f6_naming_clashes` (`visits.context.naming_clashes`) | locations | – (none without agg; 0 with the location table) |
 | F7 Simultaneous processing | `f7_simultaneous_processing` (`waiting_times.waiting.simultaneous_processing`) | handling units | 0 |
-| F8 Tied high-level locations (RQ4) | `f8_tied_high_level_locations` (`visits.properties.rq4_violations` on `hl^k`) | handling units | 0 (shown only at Level 0) |
+| F8 Tied high-level locations (RQ-H1) | `f8_tied_high_level_locations` (`visits.properties.rq_h1_violations` on `hl^k`) | handling units | 0 (shown only at Level 0) |
 | F9 Unlocated processing | `f9_unlocated_processing` | events | 0; at Level 0: e1, e3, e4, e15 (P = T plus label) |
 | F10 Vehicle and storage unit | `f10_vehicle_and_storage` | locations | 0 |
 
-"Already at the target" (F1, F3, F5 b) is ploc^k = uloc(e); ⊥ counts as a change (`flags.at_target`).
-F1-F5 always use the low-level locations, also when the overview shows high-level locations: a movement inside one high-level location is correct.
+"Already at the target" (F1, F3, F5b) is ploc^k = uloc(e); ⊥ counts as a change (`flags.at_target`).
+F5a compares $ploc^k$ with $loc^k$ per relation at every non-movement event (with or without a provided location); a non-movement event at the same timestamp as a movement of the same handling unit gets the movement's target as $loc$ (Level 1 uses $\le$), so F5a flags it as well.
+The former F5 (movement disagreement, per event: located non-movement events whose $before$ differs from $uloc$, and F5b) is archived (`archive/flags.py`).
+F1-F5b always use the low-level locations, also when the overview shows high-level locations: a movement inside one high-level location is correct.
 Which badges are shown: `overview/flag_badges.flag_counts` (F4 only with pickup locations, F6 only with high-level locations, F8 only at Level 0, F10 only with vehicles and storage units).
 Explore sections are not built yet.
 All flag functions are demonstrated on the running example in `notebooks/flags.ipynb`.

@@ -1,5 +1,9 @@
-"""Flags F1-F5 (`overview/Deriving Locations.md`, section "Flags (whole log)") and F6-F10 of the location
-context (`overview/module/Module Overview.md`, "Update Overview Page", section 4).
+"""Flags F1-F5 (F1-F4 from the earlier `Deriving Locations.md`, section "Flags (whole log)"; F5a and F5b from
+G-AS3 in `overview/concepts/General Concepts and Notations.md`) and F6-F10 of the location context
+(`overview/module/Module Overview.md`, "Update Overview Page", section 4; F7 is DD-W3 of the waiting times,
+F8 is RQ-H1 in `overview/concepts/Visits/Deriving Visits.md`).
+
+The former F5 (movement disagreement, per event) is archived in `archive/flags.py`; F5a and F5b replace it.
 
 All flags use the selected level k: loc = loc^k, ploc = ploc^k, before = before_{loc^k}.
 They are always computed on the whole log (never filtered).
@@ -113,36 +117,55 @@ def f4_location_gap(relations: pl.DataFrame, level: int) -> pl.Series:
     return f4_location_gaps(relations, level)[c.HU].unique().sort()
 
 
-def f5_movement_disagreement(relations: pl.DataFrame, level: int) -> pl.DataFrame:
-    """F5: events whose movement classification disagrees with the locations.
+def f5a_location_change_without_movement(relations: pl.DataFrame, level: int) -> pl.DataFrame:
+    """F5a location change without movement (G-AS3): hu-event relations (e, hu) with e ∉ M,
+    ploc^k((e, hu)) ≠ ⊥, loc^k((e, hu)) ≠ ⊥ and ploc^k((e, hu)) ≠ loc^k((e, hu)).
 
-    (a) location change without movement: e ∈ dom(uloc) \\ M where some handling unit's
-        before_{loc^k} is neither ⊥ nor uloc(e);
-    (b) movement without location change: e ∈ M where every handling unit has ploc^k = uloc(e).
+    Example (running example, Level 3): only (e7, c1): c1 is at A2 after e5 and at B1 after the quality
+    check e7, which is no movement.
+    Note: a non-movement event at the same timestamp as a movement of the same handling unit gets the
+    movement's target as loc (Level 1 uses ≤), while ploc is the location of the previous timestamp, so it
+    is flagged as well.
 
     Args:
-        relations: Relations frame with columns event, is_movement, uloc, before^k, ploc^k.
+        relations: Relations frame with columns hu, event, is_movement, loc^k, ploc^k.
         level: Selected level k.
 
     Returns:
-        pl.DataFrame: Columns event, kind ("a" or "b"), sorted by event.
+        pl.DataFrame: Columns hu, event, previous, location; one row per flagged relation, sorted by hu and
+        event.
     """
-    before = pl.col(c.before(level))
-    kind_a = (
-        relations.filter(pl.col(c.ULOC).is_not_null() & ~pl.col(c.IS_MOVEMENT))
-        .group_by(c.EVENT)
-        .agg((before.is_not_null() & (before != pl.col(c.ULOC))).fill_null(False).any().alias("flag"))
-        .filter("flag")
-        .select(c.EVENT, pl.lit("a").alias("kind"))
+    previous, current = pl.col(c.ploc(level)), pl.col(c.loc(level))
+    return (
+        relations.filter(
+            ~pl.col(c.IS_MOVEMENT) & previous.is_not_null() & current.is_not_null() & (previous != current)
+        )
+        .select(c.HU, c.EVENT, previous.alias("previous"), current.alias("location"))
+        .sort(c.HU, c.EVENT)
     )
-    kind_b = (
+
+
+def f5b_movement_without_location_change(relations: pl.DataFrame, level: int) -> pl.Series:
+    """F5b movement without location change (G-AS3): movement events m ∈ M with ploc^k((m, hu)) =
+    loc^k((m, hu)) for all their handling units (⊥ as previous location counts as a change).
+
+    At a movement, loc^k = uloc (RQ2, AS1), so this compares ploc^k with uloc (`at_target`).
+    Example (running example, Level 3): e11, where c1 and c2 stay at A2.
+
+    Args:
+        relations: Relations frame with columns event, is_movement, uloc, ploc^k.
+        level: Selected level k.
+
+    Returns:
+        pl.Series: Flagged event ids, sorted.
+    """
+    return (
         relations.filter(pl.col(c.IS_MOVEMENT))
         .group_by(c.EVENT)
         .agg(at_target(level).all().alias("flag"))
-        .filter("flag")
-        .select(c.EVENT, pl.lit("b").alias("kind"))
+        .filter("flag")[c.EVENT]
+        .sort()
     )
-    return pl.concat([kind_a, kind_b]).sort(c.EVENT)
 
 
 # region Flags of the location context (F6-F10, `overview/module/Module Overview.md`, section 4)
@@ -167,7 +190,7 @@ def f6_naming_clashes(locations: list[str], agg: dict[str, str]) -> pl.DataFrame
 
 def f7_simultaneous_processing(relations: pl.DataFrame) -> pl.DataFrame:
     """F7 simultaneous processing: handling units with two processing operations at the same timestamp
-    (DD-W4; `waiting_times.waiting.simultaneous_processing`).
+    (DD-W3; `waiting_times.waiting.simultaneous_processing`).
 
     Args:
         relations: Relations frame with columns hu, event, time, is_processing.
@@ -182,8 +205,8 @@ def f7_simultaneous_processing(relations: pl.DataFrame) -> pl.DataFrame:
 
 
 def f8_tied_high_level_locations(relations: pl.DataFrame, level: int) -> pl.DataFrame:
-    """F8 tied high-level locations (RQ4): relations of one handling unit at the same timestamp with different
-    high-level locations (⊥ counts as a value; `visits.properties.rq4_violations`). Holds at Levels 1-3 by
+    """F8 tied high-level locations (RQ-H1): relations of one handling unit at the same timestamp with different
+    high-level locations (⊥ counts as a value; `visits.properties.rq_h1_violations`). Holds at Levels 1-3 by
     construction, so the badge is only shown at Level 0.
 
     Args:
@@ -193,9 +216,9 @@ def f8_tied_high_level_locations(relations: pl.DataFrame, level: int) -> pl.Data
     Returns:
         pl.DataFrame: Columns hu, time, events, values; one row per violating handling unit and timestamp.
     """
-    from ..visits.properties import rq4_violations
+    from ..visits.properties import rq_h1_violations
 
-    return rq4_violations(relations, column=c.hl(level))
+    return rq_h1_violations(relations, column=c.hl(level))
 
 
 def f9_unlocated_processing(relations: pl.DataFrame, level: int) -> pl.Series:

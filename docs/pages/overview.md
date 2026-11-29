@@ -80,7 +80,7 @@ Implementation choice: the concept's filter line names "kept events with a locat
 ## 3. Input flags
 **What it shows:** a row headed "Input Flags" with one badge per flag, "F1 Partial movement · 2 events"; grey at 0, amber above 0; hovering shows the definition. F4 is hidden if no pickup locations are configured, F6 without high-level locations, F8 at Levels 1-3, F10 without vehicles and storage units. The explore sections (opened by clicking a badge) follow in later steps.
 **How it is calculated:** `overview/flag_badges.py`, `flag_counts(derivation) -> list[FlagCount]`: number of distinct flagged events or handling units in `derivation.flags` (computed at the selected level, see `docs/resources/location-derivation.md`, section "Flags"). Labels, units and hover texts are in `FLAGS`.
-**Example** (running example, Level 3): F1 2 events, F2 2 handling units, F3 1 event, F4 1 handling unit, F5 2 events, F7 0, F9 0; with the location table of `data/running_example/inputs/locations.csv` also F6 0 and F10 0.
+**Example** (running example, Level 3): F1 2 events, F2 2 handling units, F3 1 event, F4 1 handling unit, F5a 1 relation (c1 at e7), F5b 1 event (e11), F7 0, F9 0; with the location table of `data/running_example/inputs/locations.csv` also F6 0 and F10 0.
 **Filtering:** never filtered (whole log).
 **Code:** route `GET /{ocel_id}/overview/flags` (`getFlagCounts`); frontend `components/FlagBadges.tsx`.
 **How to change:** wording in `FLAGS`; colours in `FlagBadges` (`color` of the `Badge`).

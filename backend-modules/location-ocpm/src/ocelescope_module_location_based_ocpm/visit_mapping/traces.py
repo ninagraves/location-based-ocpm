@@ -58,7 +58,7 @@ class Trace:
         maximal: The maximal visit m(i) at the relation's own high-level location, per position.
         visits: All maximal visits of the trace, by visit id.
         storage_high_levels: High-level locations that contain a storage unit, {agg(w) | w ∈ W} (for the
-            storage tie-break of S6).
+            storage tie-break of the archived S6).
     """
 
     hu: str

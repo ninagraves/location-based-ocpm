@@ -149,7 +149,7 @@ def add_location_kinds(
 ) -> pl.DataFrame:
     """Add whether the low-level location of a relation is a vehicle (V), a storage unit (W) or neither.
 
-    A location in both V and W (violating RQ4) counts as a vehicle, as in the note.
+    A location in both V and W counts as a vehicle.
 
     Args:
         relations: Relations frame with the column `location`.
@@ -586,7 +586,7 @@ def trace_figure(
     explanation on mouse-over: those of the whole set as a block right of the plot, below the legend
     (`legend_metrics`), and those of each handling unit as a list at the right end of its row
     (`trace_metrics`). The figure only shows the texts it is given; they are computed and formatted by
-    `visit_mapping.metrics` (`metric_lines`, `trace_metric_lines`).
+    `archive.visit_mapping.metrics` (`metric_lines`, `trace_metric_lines`).
     Dashed vertical lines join the relations of an event shared by several shown handling units.
     Events with the same timestamp get a light grey background box (`mark_ties`): across the whole figure
     on the "event order" and "time" axes; per handling unit on the "trace position" axis, where the tied

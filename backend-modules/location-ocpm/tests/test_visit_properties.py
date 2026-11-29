@@ -1,5 +1,5 @@
 """Tests of the general helpers (sequences), the properties of visits and visit sets, excursions, dwell
-times, the visit overview and the analysis of any visit set, on the running example of the concept note
+times and the analysis of any visit set, on the running example of the concept note
 (data/mapping_example/, κ_max = 3, V = {T}, W = {B1}): "Properties", "Sets of visits" (Example) and
 "identifying shifts"."""
 
@@ -25,8 +25,8 @@ from ocelescope_module_location_based_ocpm.visits.pipeline import (
     analyse_visits,
 )
 from ocelescope_module_location_based_ocpm.visits.properties import (
-    flag_rq4,
-    rq4_violations,
+    flag_rq_h1,
+    rq_h1_violations,
 )
 from ocelescope_module_location_based_ocpm.visits.sequence import (
     interval_pairs,
@@ -119,17 +119,6 @@ def test_interval_pairs():
 # --- properties of visits and of the set V_max (concept note, Example) ---
 
 
-def test_set_metrics_of_vmax(vmax):
-    m = vmax.set_metrics.row(0, named=True)
-    assert (m["n_visits"], m["n_relations"], m["p_cov"]) == (24, 54, 1.0)
-    assert (m["n_interrupted"], m["p_int"]) == (12, 0.5)
-    assert (m["n_contained"], m["n_overlapping"]) == (9, 6)
-    assert (m["n_disjoint_hus"], m["n_hus"], m["p_dis"]) == (3, 10, 0.3)
-    assert m["n_in_several_visits"] == m["n_nonconforming"] == 21
-    assert m["n_overlapping_relations"] == 11
-    assert m["p_overlap"] == pytest.approx(11 / 54)
-
-
 def test_set_properties_of_vmax(vmax):
     props = vmax.set_properties
     assert sorted(props.filter("is_disjoint")["hu"].to_list()) == ["b3", "b5", "s1"]
@@ -219,7 +208,7 @@ def test_sweep_uses_the_excursion_table(vmax):
             assert list(visit.excursions) == expected
 
 
-def test_rq4():
+def test_rq_h1():
     tied = pl.DataFrame(
         {
             "hu": ["a", "a", "a"],
@@ -232,13 +221,13 @@ def test_rq4():
             "high_level": ["A", None, "A"],
         }
     )
-    found = rq4_violations(tied)
+    found = rq_h1_violations(tied)
     assert found.select("hu", "events").rows() == [("a", ["e1", "e2"])]
-    assert not flag_rq4(tied)
-    assert flag_rq4(tied.filter(pl.col("event") != "e2"))
+    assert not flag_rq_h1(tied)
+    assert flag_rq_h1(tied.filter(pl.col("event") != "e2"))
 
 
-# --- dwell times, time inside / outside, overview ---
+# --- dwell times ---
 
 
 def test_dwell_times_add_up(vmax):
@@ -247,33 +236,6 @@ def test_dwell_times_add_up(vmax):
     )
     joined = vmax.visits.select("visit_id", "duration").join(per_visit, on="visit_id")
     assert (joined["duration"] == joined["dwell_time"]).all()
-    inside = vmax.overview.select("time_inside", "time_outside", "duration")
-    assert (inside["time_inside"] + inside["time_outside"] == inside["duration"]).all()
-
-
-def test_time_outside_and_transfer_targets(vmax):
-    m16 = visit_id(vmax, "b6", "A", "e26", "e30")
-    row = vmax.overview.filter(pl.col("visit_id") == m16).row(0, named=True)
-    # external shift via ⟨e27, e28, e29⟩: time(e30) - time(e27) = 3 h outside A
-    assert row["time_outside"] == timedelta(hours=3)
-    assert row["external_shift_n_transfers"] == 1
-    assert row["external_shift_duration_total"] == timedelta(hours=3)
-    targets = vmax.transfer_targets.filter(pl.col("visit_id") == m16)
-    assert dict(targets.select("target", "relations_total").rows()) == {"B": 1, "T": 2}
-    m5 = visit_id(vmax, "b2", "A", "e3", "e11")
-    t = vmax.transfer_targets.filter(pl.col("visit_id") == m5).row(0, named=True)
-    assert (t["category"], t["target"], t["time_total"]) == (
-        "vehicle shift",
-        "T",
-        timedelta(hours=1),
-    )
-
-
-def test_processing_statistics(vmax):
-    stats = vmax.processing_statistics
-    waits = vmax.waiting.waiting_times
-    assert stats["n_operations"].sum() == waits.height
-    assert stats["waiting_total"].sum() == waits["piece_duration"].sum()
 
 
 # --- any visit set: a mapping set and a hand-written one ---
@@ -287,36 +249,18 @@ def test_analyse_mapping_is_disjoint_and_covering():
         CONTEXT.vehicles,
         3,
         P,
-        "S6",
+        "S1",
         CONTEXT.storage_units,
     )
     analysis = analyse_mapping(
         mapping, "loc", CONTEXT.vehicles, P, CONTEXT.storage_units
     )
-    m = analysis.set_metrics.row(0, named=True)
-    assert (m["n_visits"], m["p_cov"], m["p_dis"], m["n_in_several_visits"]) == (
-        16,
-        1.0,
-        1.0,
-        0,
-    )
+    assert analysis.visits.height == 15
     assert (
         analysis.set_properties["is_disjoint"].all()
         and analysis.set_properties["is_covering"].all()
     )
-    assert analysis.waiting is not None and analysis.overview.height == 16
-    # the visit mapping vl_V and the agreement under it (only defined for disjoint and covering sets)
-    agreement = analysis.agreement_metrics.row(0, named=True)
-    assert (
-        agreement["n_events"],
-        agreement["n_agreeing"],
-        agreement["n_agr_lost"],
-    ) == (41, 39, 1)
-    assert mapping.metrics.pooled["p_agr"].item() == agreement["p_agr"]
-
-
-def test_no_visit_mapping_for_the_maximal_visits(vmax):
-    assert vmax.agreement is None and vmax.agreement_metrics is None
+    assert analysis.waiting is not None
 
 
 def test_hand_written_visit_set(vmax):

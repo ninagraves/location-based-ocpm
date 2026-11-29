@@ -18,7 +18,7 @@ EDGE = DATA / "visits_example"
 CONTEXT = location_context(pl.read_csv(EXAMPLE / "inputs" / "locations.csv"))
 EDGE_CONTEXT = location_context(pl.read_csv(EDGE / "locations.csv"))
 EDGE_P = pl.read_csv(EDGE / "processing_events.csv")["event"].to_list()
-FRAMES = ("relations", "visits", "visit_relations", "transfers", "naming_clashes")
+FRAMES = ("relations", "visits", "visit_relations", "transfers")
 
 
 def hours(frame: pl.DataFrame, column: str) -> list[float | None]:
@@ -104,12 +104,14 @@ def test_exit_event_duration_and_interrupted(running):
 
 
 def test_shifts_of_the_note(running):
-    """Part A: m5 = stay, direct, vehicle, stay; m2 = stay, direct, external, stay; m9 only stays."""
+    """Concept example (Deriving Visits, "Shifts"): m5 = stay, internal (A1 -> A2), external (via e8 at T, T
+    is its own high-level location), stay; m2 = stay, internal, external (via e7 at B1, e8 at T), stay; m9
+    only stays."""
     m5 = visit(running, "c2", "A", "e3")
-    assert categories(running, m5["visit_id"]) == ["stay", "direct shift", "vehicle shift", "stay"]
-    assert (m5["n_internal_shifts"], m5["n_external_shifts"]) == (2, 0)
+    assert categories(running, m5["visit_id"]) == ["stay", "internal shift", "external shift", "stay"]
+    assert (m5["n_internal_shifts"], m5["n_external_shifts"]) == (1, 1)
     m2 = visit(running, "c1", "A", "e3")
-    assert categories(running, m2["visit_id"]) == ["stay", "direct shift", "external shift", "stay"]
+    assert categories(running, m2["visit_id"]) == ["stay", "internal shift", "external shift", "stay"]
     assert (m2["n_internal_shifts"], m2["n_external_shifts"]) == (1, 1)
     assert m2["locations"] == ["A1", "A2", "B1", "T"] and m2["stop_locations"] == ["A1", "A2"]
     m9 = visit(running, "c3", "B", "e10")
@@ -128,9 +130,9 @@ def test_vehicle_and_transferring_visits_of_the_note(running):
 
 @pytest.mark.parametrize("name", ["running", "edge"])
 def test_transfers_add_up_to_stops_minus_one(name, request):
-    """stays + direct + vehicle + external = m - 1 for every visit with at least one stop."""
+    """stays + internal + external shifts = m - 1 for every visit with at least one stop."""
     visits = request.getfixturevalue(name).visits.filter(pl.col("n_stops") > 0)
-    total = visits["n_stays"] + visits["n_direct_shifts"] + visits["n_vehicle_shifts"] + visits["n_external_shifts"]
+    total = visits["n_stays"] + visits["n_internal_shifts"] + visits["n_external_shifts"]
     assert total.to_list() == (visits["n_stops"] - 1).to_list()
 
 
@@ -143,11 +145,12 @@ def test_lazy_gives_the_same_frames(derivation, running):
         assert getattr(lazy, name).equals(getattr(running, name)), name
 
 
-def test_edge_all_four_categories_and_vehicles_inside_and_outside(edge):
-    """h1 at A: stay, direct, vehicle shift via C1 (in A), vehicle shift via T (outside A, uses κ), external, stay."""
+def test_edge_all_categories_and_vehicles_inside_and_outside(edge):
+    """h1 at A: stay, internal shift (direct), internal shift via the crane C1 (in A), external shift via T
+    (outside A, uses κ), external shift, stay."""
     h1 = visit(edge, "h1", "A", "e1")
     assert categories(edge, h1["visit_id"]) == [
-        "stay", "direct shift", "vehicle shift", "vehicle shift", "external shift", "stay"
+        "stay", "internal shift", "internal shift", "external shift", "external shift", "stay"
     ]
     assert h1["n_relations"] == 10 and h1["n_stops"] == 7
 
@@ -169,11 +172,12 @@ def test_edge_vehicles_at_start_and_end_are_not_shifts(edge):
 
 
 def test_edge_bottom(edge):
-    """h3: ⊥ visits e19-e20 and e22 (κ(⊥) = 0), ⊥ inside a transfer is external."""
+    """h3: ⊥ visits e19-e20 and e22 (κ(⊥) = 0); ⊥ inside a transfer is external, and so is the trip on the
+    truck T (its own high-level location)."""
     bottom = edge.visits.filter((pl.col("hu") == "h3") & pl.col("high_level").is_null())
     assert bottom.select("first_event", "last_event").rows() == [("e19", "e20"), ("e22", "e22")]
     h3 = visit(edge, "h3", "A", "e21")
-    assert categories(edge, h3["visit_id"]) == ["external shift", "vehicle shift"]
+    assert categories(edge, h3["visit_id"]) == ["external shift", "external shift"]
 
 
 def test_edge_transferring_visit(edge):
@@ -399,22 +403,8 @@ def test_bottom_relations_always_cut():
         assert visits.filter(pl.col("high_level").is_null()).height == 2
 
 
-def test_naming_clashes():
-    """An unmapped location named like a provided high-level location is flagged."""
-    from ocelescope_module_location_based_ocpm.visits.context import naming_clashes
-
-    clashes = naming_clashes(["A1", "B", "B1", "T"], {"A1": "A", "B1": "B"})
-    assert clashes.rows() == [("B", ["B1"])]
-    assert naming_clashes(["A1", "T"], {"A1": "A"}).height == 0
-
-
-def test_no_naming_clashes_in_the_examples(running, edge):
-    """Neither example has a naming clash."""
-    assert running.naming_clashes.height == 0 and edge.naming_clashes.height == 0
-
-
 def test_transfer_durations(running):
-    """d(μ): m5's vehicle shift via ⟨e8⟩ takes 1 h (e8 to e9), m2's external shift via ⟨e7, e8⟩ 2 h; empty
+    """d(μ): m5's external shift via ⟨e8⟩ takes 1 h (e8 to e9), m2's external shift via ⟨e7, e8⟩ 2 h; empty
     transfers take 0."""
     m5 = visit(running, "c2", "A", "e3")
     t5 = running.transfers.filter(pl.col("visit_id") == m5["visit_id"])
@@ -423,24 +413,25 @@ def test_transfer_durations(running):
     t2 = running.transfers.filter(pl.col("visit_id") == m2["visit_id"])
     assert hours(t2, "transfer_duration") == [0, 0, 2, 0]
     assert m2["external_shift_time"].total_seconds() == 2 * 3600 and m2["internal_shift_time"].total_seconds() == 0
-    assert m5["internal_shift_time"].total_seconds() == 3600
+    assert m5["external_shift_time"].total_seconds() == 3600 and m5["internal_shift_time"].total_seconds() == 0
 
 
-def test_vehicles_outside_external(derivation):
-    """DD-S1: with vehicles_outside_external, m5's trip on the truck T (outside A) is an external shift;
-    on the edge example, h1's trip via the crane C1 (in A) stays a vehicle shift, the one via T does not."""
-    analysis = analyse_visits(
-        derivation.relations, derivation.loc, CONTEXT.agg, CONTEXT.vehicles, kappa=2,
-        vehicles_outside_external=True,
-    )
+def test_vehicle_trip_category_depends_on_its_high_level_location(derivation):
+    """A trip on a vehicle is internal if the vehicle is at hl: with agg T -> A, m5's trip on the truck via
+    e8 is an internal shift (concept, ^shift-categories)."""
+    agg = {**CONTEXT.agg, "T": "A"}
+    analysis = analyse_visits(derivation.relations, derivation.loc, agg, CONTEXT.vehicles, kappa=2)
     m5 = visit(analysis, "c2", "A", "e3")
-    assert categories(analysis, m5["visit_id"]) == ["stay", "direct shift", "external shift", "stay"]
-    relations = pl.read_csv(EDGE / "relations.csv", schema=MAPPING_SCHEMA)
-    edge_option = analyse_visits(
-        relations, "loc", EDGE_CONTEXT.agg, EDGE_CONTEXT.vehicles, kappa=1, processing=EDGE_P,
-        vehicles_outside_external=True,
-    )
-    h1 = visit(edge_option, "h1", "A", "e1")
-    assert categories(edge_option, h1["visit_id"]) == [
-        "stay", "direct shift", "vehicle shift", "external shift", "external shift", "stay"
-    ]
+    assert categories(analysis, m5["visit_id"])[:4] == ["stay", "internal shift", "internal shift", "stay"]
+
+
+
+def test_naming_clashes():
+    """F6: an unmapped location named like a provided high-level location is flagged."""
+    from ocelescope_module_location_based_ocpm.visits.context import naming_clashes
+
+    clashes = naming_clashes(["A1", "B", "B1", "T"], {"A1": "A", "B1": "B"})
+    assert clashes.rows() == [("B", ["B1"])]
+    assert naming_clashes(["A1", "T"], {"A1": "A"}).height == 0
+    edge_locations = pl.read_csv(EDGE / "locations.csv")["location"].to_list()
+    assert naming_clashes(edge_locations, EDGE_CONTEXT.agg).height == 0

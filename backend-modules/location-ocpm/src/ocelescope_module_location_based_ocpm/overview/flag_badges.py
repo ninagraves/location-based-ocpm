@@ -1,4 +1,4 @@
-"""Flag badges (concept section "Flags (whole log)"; F6-F10 from `overview/module/Module Overview.md`): one count
+"""Flag badges (F1-F4 from the earlier concept section "Flags (whole log)", F5a and F5b from G-AS3; F6-F10 from `overview/module/Module Overview.md`): one count
 per flag, never filtered."""
 
 from pydantic import BaseModel
@@ -11,10 +11,10 @@ class FlagCount(BaseModel):
     """One flag badge.
 
     Attributes:
-        key: "F1" to "F10".
+        key: "F1" to "F10" (F5 as "F5a" and "F5b").
         label: Short name, e.g. "Partial movement".
         count: Number of flagged items.
-        unit: What is counted ("events" or "handling units").
+        unit: What is counted ("events", "relations", "handling units" or "locations").
         definition: Text shown when hovering over the badge.
     """
 
@@ -50,11 +50,17 @@ FLAGS = {
         "Handling units picked up somewhere other than their last known location, i.e., they moved without a recorded "
         "movement. A first known location is not a gap.",
     ),
-    "F5": (
-        "Movement disagreement",
+    "F5a": (
+        "Location change without movement",
+        "relations",
+        "Handling unit-event relations of non-movement events at which the handling unit's previous location and its "
+        "location after the event are known and differ (G-AS3).",
+    ),
+    "F5b": (
+        "Movement without location change",
         "events",
-        "Located non-movement events at which a handling unit changes location (change without movement), and "
-        "movement events at which none does (movement without change; these are also F1).",
+        "Movement events at which no handling unit changes its location (G-AS3); an unknown previous location counts "
+        "as a change. These are also F1.",
     ),
     "F6": (
         "Naming clash",
@@ -72,7 +78,7 @@ FLAGS = {
         "Tied high-level locations",
         "handling units",
         "Handling units with two events at the same timestamp at different high-level locations (unknown counts as one; "
-        "RQ4). Only possible at Level 0.",
+        "RQ-H1). Only possible at Level 0.",
     ),
     "F9": (
         "Unlocated processing",
@@ -96,7 +102,7 @@ def flag_counts(derivation: Derivation) -> list[FlagCount]:
         derivation: The current derivation (without blocking errors).
 
     Returns:
-        list[FlagCount]: F1 to F10, leaving out flags whose input is not configured (F4: pickup locations,
+        list[FlagCount]: F1 to F10 (F5 as F5a and F5b), leaving out flags whose input is not configured (F4: pickup locations,
         F6: high-level locations, F10: vehicles and storage units) and F8 at Levels 1-3 (it holds there by
         construction).
     """
@@ -106,7 +112,8 @@ def flag_counts(derivation: Derivation) -> list[FlagCount]:
         "F2": flags.f2.n_unique(),
         "F3": flags.f3.n_unique(),
         "F4": flags.f4.n_unique(),
-        "F5": flags.f5[c.EVENT].n_unique(),
+        "F5a": flags.f5a.height,
+        "F5b": flags.f5b.n_unique(),
         "F6": flags.f6.height,
         "F7": flags.f7[c.HU].n_unique() if flags.f7.height else 0,
         "F8": flags.f8[c.HU].n_unique() if flags.f8.height else 0,

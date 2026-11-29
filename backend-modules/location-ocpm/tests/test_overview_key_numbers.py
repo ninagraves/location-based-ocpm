@@ -37,12 +37,12 @@ def test_key_numbers_without_optional_inputs(ocel):
 def test_flag_counts_level_3(derivation):
     counts = {f.key: f.count for f in flag_counts(derivation)}
     # F6 (no high-level locations), F8 (Level 3) and F10 (no vehicles, storage units) are hidden.
-    assert counts == {"F1": 2, "F2": 2, "F3": 1, "F4": 1, "F5": 2, "F7": 0, "F9": 0}
+    assert counts == {"F1": 2, "F2": 2, "F3": 1, "F4": 1, "F5a": 1, "F5b": 1, "F7": 0, "F9": 0}
 
 
 def test_f4_hidden_without_pickup_locations(ocel):
     keys = [f.key for f in flag_counts(derive(ocel, example_config(pickup_locations=None)))]
-    assert keys == ["F1", "F2", "F3", "F5", "F7", "F9"]
+    assert keys == ["F1", "F2", "F3", "F5a", "F5b", "F7", "F9"]
 
 
 def test_context_flags_shown_when_configured(ocel, input_tables):
@@ -51,7 +51,7 @@ def test_context_flags_shown_when_configured(ocel, input_tables):
 
     tables = {name: frame.cast(pl.String) for name, frame in input_tables.items()}
     keys = [f.key for f in flag_counts(derive(ocel, example_config(**CONTEXT), tables))]
-    assert keys == ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F9", "F10"]
+    assert keys == ["F1", "F2", "F3", "F4", "F5a", "F5b", "F6", "F7", "F9", "F10"]
     counts = {f.key: f.count for f in flag_counts(derive(ocel, example_config(level=0, **CONTEXT), tables))}
     assert (counts["F8"], counts["F9"]) == (0, 4)
 

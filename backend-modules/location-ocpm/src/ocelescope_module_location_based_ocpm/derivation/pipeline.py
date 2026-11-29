@@ -14,7 +14,8 @@ from .flags import (
     f2_never_located,
     f3_mixed_pickup,
     f4_location_gap,
-    f5_movement_disagreement,
+    f5a_location_change_without_movement,
+    f5b_movement_without_location_change,
     f6_naming_clashes,
     f7_simultaneous_processing,
     f8_tied_high_level_locations,
@@ -37,10 +38,11 @@ class Flags:
         f2: Never located (handling units).
         f3: Mixed pickup (event ids).
         f4: Location gap (handling units).
-        f5: Movement disagreement (columns event, kind).
+        f5a: Location change without movement, G-AS3 (columns hu, event, previous, location).
+        f5b: Movement without location change, G-AS3 (event ids).
         f6: Naming clash (columns location, mapped_locations).
-        f7: Simultaneous processing (columns hu, time, events, n_events).
-        f8: Tied high-level locations, RQ4 (columns hu, time, events, values).
+        f7: Simultaneous processing, DD-W3 (columns hu, time, events, n_events).
+        f8: Tied high-level locations, RQ-H1 (columns hu, time, events, values).
         f9: Unlocated processing (event ids).
         f10: Vehicle and storage unit (locations).
     """
@@ -49,7 +51,8 @@ class Flags:
     f2: pl.Series
     f3: pl.Series
     f4: pl.Series
-    f5: pl.DataFrame
+    f5a: pl.DataFrame
+    f5b: pl.Series
     f6: pl.DataFrame = field(default_factory=pl.DataFrame)
     f7: pl.DataFrame = field(default_factory=pl.DataFrame)
     f8: pl.DataFrame = field(default_factory=pl.DataFrame)
@@ -191,7 +194,8 @@ def compute_flags(
         f2=f2_never_located(relations),
         f3=f3_mixed_pickup(relations, level),
         f4=f4_location_gap(relations, level),
-        f5=f5_movement_disagreement(relations, level),
+        f5a=f5a_location_change_without_movement(relations, level),
+        f5b=f5b_movement_without_location_change(relations, level),
         f6=f6_naming_clashes(locations or [], context.agg),
         f10=f10_vehicle_and_storage(context.vehicles, context.storage_units),
     )

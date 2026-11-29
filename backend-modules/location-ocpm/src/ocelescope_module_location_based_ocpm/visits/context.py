@@ -1,8 +1,9 @@
 """Location context for visits: the location mapping agg, the vehicles V and the storage units W
-(`overview/concepts/Visit Mappings.md`, "Specific new notations").
+(`overview/concepts/General Concepts and Notations.md`, "Setting Notations", and
+`overview/concepts/Visits/Deriving Visits.md`, "Deriving high-level location mapping").
 
 Also `add_high_level_locations`, which applies agg to the relations (hat-hl), and `naming_clashes`, the flag
-for auto-completed locations whose name is also a provided high-level location.
+(F6) for auto-completed locations whose name is also a provided high-level location.
 
 Draft: the input format is not decided yet. Until then, the context is read from a table with one row per
 location (e.g. `data/running_example/inputs/locations.csv`).

@@ -5,5 +5,5 @@ F2,handling unit,c4
 F2,handling unit,c5
 F3,event,e8
 F4,handling unit,c1
-F5,event,e7
-F5,event,e11
+F5a,relation,"(e7, c1)"
+F5b,event,e11

@@ -1,4 +1,22 @@
-# Visit overview: dwell times, aggregations and one call for any visit set
+# ARCHIVED: visit overview, time inside and outside hl, the four transfer categories and the set metrics
+
+Archived 2026-11-29: not part of the current concept notes. The code moved to the backend package `archive/` (see its `README.md`):
+
+| part | before | now |
+|---|---|---|
+| transfer, target and processing statistics, `visit_overview` | `visits/overview.py` | `archive/visits/overview.py` |
+| `time_inside_outside` | `visits/dwell.py` | `archive/visits/inside_outside.py` |
+| four transfer categories with DD-S1 (`vehicles_outside_external`) | `visits/shifts.py` | `archive/visits/shifts_four_categories.py` |
+| set metrics (`set_metrics`, `SET_METRIC_COLUMNS`) | `visits/properties.py` | `archive/visits/set_metrics.py` |
+| `VisitAnalysis.set_metrics`, `.set_metrics_per_hu`, `.transfer_statistics`, `.transfer_targets`, `.processing_statistics`, `.overview` | `visits/pipeline.py` | `archive/visits/pipeline.py`, `archived_visit_results(analysis)` |
+
+Dwell times and the time spent at locations stay (`visits/dwell.py`, `notebooks/dwell_times.ipynb`).
+Demo: `notebooks/archive/visit_overview.ipynb`; tests: `backend-modules/location-ocpm/tests/archive/test_archive_visits.py`.
+The text below is the documentation as it was before.
+
+---
+
+## Visit overview: dwell times, aggregations and one call for any visit set (as before 2026-11-29)
 
 Status: implemented in the backend package and demoed in `notebooks/visit_overview.ipynb`; not used by any page yet.
 Concept: `overview/concepts/Visit Mappings.md` (outside this repo), sections "identifying shifts" (dwell time, time spent at, inside and outside, transfers going to a location) and "Visit Overview".

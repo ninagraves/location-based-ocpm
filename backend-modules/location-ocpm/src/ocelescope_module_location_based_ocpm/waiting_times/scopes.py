@@ -1,12 +1,13 @@
-"""The scopes in which waiting times are measured: visits, or whole traces (DD-W6 in
-`overview/concepts/Visit Mappings.md`).
+"""The scopes in which waiting times are measured: visits, or whole traces.
 
-- **With visits** (default of the concept): every visit ν = (hu, hl, σ) with hl ∈ HL is a scope; visits at
-  ⊥ get no waiting times (DD-W7). The clock starts at the entry into hl, and only processing operations at
-  hl count.
+The concept (`overview/concepts/General Concepts and Notations.md`, "Waiting Times") defines waiting times
+for any infix σ of otrace(hu):
+- **With visits**: every visit ν = (hu, hl, σ) is a scope, also at hl = ⊥. The clock starts at the first
+  event of the visit.
 - **Without visits**: the whole trace of a handling unit is one scope, σ = otrace(hu), without a high-level
-  location. The clock starts at its first event; only processing operations and (if selected) storage
-  removals reset it; every located processing operation counts.
+  location. The clock starts at its first event.
+In both, every processing operation in σ counts, and processing operations and (if selected) storage
+removals reset the clock.
 
 A scope frame has the columns of a visits frame that the waiting functions need: visit_id, hu, high_level
 (null for a whole trace), first_position, last_position, first_event, last_event, exit_event, entry_time,
@@ -39,20 +40,20 @@ SCOPE_COLUMNS = [
 
 
 def visit_scopes(visits: Frame) -> Frame:
-    """The visits at hl ∈ HL as scopes (DD-W7: visits at ⊥ get no waiting times).
+    """The visits as scopes (every visit, also at ⊥).
 
     Args:
         visits: One row per visit, e.g. `VisitAnalysis.visits` or `maximal.maximal_visits` (any set of
             visits with the columns of `SCOPE_COLUMNS`).
 
     Returns:
-        Frame: The scope columns of the visits with a high-level location, sorted by visit_id.
+        Frame: The scope columns of the visits, sorted by visit_id.
     """
-    return visits.filter(pl.col(v.HIGH_LEVEL).is_not_null()).select(SCOPE_COLUMNS).sort(v.VISIT_ID)
+    return visits.select(SCOPE_COLUMNS).sort(v.VISIT_ID)
 
 
 def trace_scopes(relations: Frame) -> Frame:
-    """Every whole trace as one scope (DD-W6, no visits): σ = otrace(hu), no high-level location.
+    """Every whole trace as one scope (no visits): σ = otrace(hu), no high-level location.
 
     The scope ends with the trace, so its exit event is its last event (ends_trace is true) and its
     duration is the time from the first to the last event. visit_id numbers the handling units 1, 2, ...
