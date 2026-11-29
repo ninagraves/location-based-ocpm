@@ -6,10 +6,16 @@ T unmapped vehicle; defaults ℓ = loc, provided agg, κ_max = 2 (events), no Δ
 """
 
 import pytest
+from conftest import example_config
 from fastapi import HTTPException
+from test_global_settings import context_config, session, state
 
 from ocelescope_module_location_based_ocpm import configuration_routes as routes
-from ocelescope_module_location_based_ocpm import instance_routes, visit_jobs, visit_routes
+from ocelescope_module_location_based_ocpm import (
+    instance_routes,
+    visit_jobs,
+    visit_routes,
+)
 from ocelescope_module_location_based_ocpm.global_settings import (
     ExcursionDuration,
     GlobalSettings,
@@ -17,10 +23,10 @@ from ocelescope_module_location_based_ocpm.global_settings import (
     visit_settings,
 )
 from ocelescope_module_location_based_ocpm.instances.visit_profile import VISIT_COLUMNS
-from ocelescope_module_location_based_ocpm.settings_routes import get_settings, update_settings
-
-from conftest import example_config
-from test_global_settings import context_config, session, state  # noqa: F401 - fixtures
+from ocelescope_module_location_based_ocpm.settings_routes import (
+    get_settings,
+    update_settings,
+)
 
 
 @pytest.fixture
@@ -35,7 +41,7 @@ def ready(state, ocel_id="log") -> visit_jobs.VisitResults:
     return visit_jobs.current_visits(state, ocel_id)
 
 
-def test_defaults(context_config):  # noqa: F811
+def test_defaults(context_config):
     settings = visit_settings(context_config, None)
     assert (settings.location_mode, settings.high_level, settings.kappa) == ("low", "provided", 2)
     assert not settings.count_timestamps and settings.max_excursion.limit() is None
@@ -48,7 +54,7 @@ def test_excursion_duration_limit():
     assert ExcursionDuration(enabled=False, value=3, unit="d").limit() is None
 
 
-def test_applying_starts_the_visits_in_the_background(ocel, session, state, context_config, store):  # noqa: F811
+def test_applying_starts_the_visits_in_the_background(ocel, session, state, context_config, store):
     assert visit_jobs.visit_status(state, "log").state == "not_configured"
     assert routes.apply_config("log", context_config, ocel, session, state).applied
     assert state.visit_jobs["log"], "applying the configuration schedules the visits"
@@ -61,7 +67,7 @@ def test_applying_starts_the_visits_in_the_background(ocel, session, state, cont
     assert visit_jobs.read_store(results.store, "maximal_visits").height == 11
 
 
-def test_changing_visit_settings_recomputes_and_reuses(ocel, session, state, context_config, store):  # noqa: F811
+def test_changing_visit_settings_recomputes_and_reuses(ocel, session, state, context_config, store):
     routes.apply_config("log", context_config, ocel, session, state)
     first = ready(state)
     first_key = visit_jobs.job_for(state, "log").key
@@ -75,14 +81,14 @@ def test_changing_visit_settings_recomputes_and_reuses(ocel, session, state, con
     assert visit_jobs.job_for(state, "log").key == first_key and ready(state) is first  # cached job reused
 
 
-def test_kappa_zero_gives_the_maximal_runs(ocel, session, state, context_config, store):  # noqa: F811
+def test_kappa_zero_gives_the_maximal_runs(ocel, session, state, context_config, store):
     routes.apply_config("log", context_config, ocel, session, state)
     update_settings("log", SettingsUpdate(kappa=0), ocel, session, state)
     results = ready(state)
     assert results.mapping.maximal_visits.height == results.mapping.mapping.height  # no excursions: V_max is disjoint
 
 
-def test_profile_gets_the_visit_columns_once_ready(ocel, session, state, context_config, store):  # noqa: F811
+def test_profile_gets_the_visit_columns_once_ready(ocel, session, state, context_config, store):
     routes.apply_config("log", context_config, ocel, session, state)
     derivation = routes.current_derivation("log", ocel, session, state)
     ready(state)
@@ -97,7 +103,7 @@ def test_profile_gets_the_visit_columns_once_ready(ocel, session, state, context
     assert {info.column for info in page.columns} >= set(VISIT_COLUMNS) - {"main_high_level"}
 
 
-def test_profile_without_visits_ignores_visit_filters_and_sorting(ocel, session, state, context_config, store, monkeypatch):  # noqa: F811
+def test_profile_without_visits_ignores_visit_filters_and_sorting(ocel, session, state, context_config, store, monkeypatch):
     routes.apply_config("log", context_config, ocel, session, state)
     derivation = routes.current_derivation("log", ocel, session, state)
     monkeypatch.setattr(visit_jobs, "ready_visits", lambda *_: None)
@@ -111,7 +117,7 @@ def test_profile_without_visits_ignores_visit_filters_and_sorting(ocel, session,
     assert all(row.n_visits is None for row in page.rows)
 
 
-def test_hu_visits_route(ocel, session, state, context_config, store):  # noqa: F811
+def test_hu_visits_route(ocel, session, state, context_config, store):
     routes.apply_config("log", context_config, ocel, session, state)
     derivation = routes.current_derivation("log", ocel, session, state)
     visits = visit_routes.get_hu_visits("log", derivation, state, "c1")
@@ -124,7 +130,7 @@ def test_hu_visits_route(ocel, session, state, context_config, store):  # noqa: 
     assert raised.value.status_code == 404
 
 
-def test_visit_traces_route(ocel, session, state, context_config, store):  # noqa: F811
+def test_visit_traces_route(ocel, session, state, context_config, store):
     routes.apply_config("log", context_config, ocel, session, state)
     derivation = routes.current_derivation("log", ocel, session, state)
     request = visit_routes.VisitTracesRequest(handling_units=["c1", "c2"])
@@ -136,7 +142,7 @@ def test_visit_traces_route(ocel, session, state, context_config, store):  # noq
     assert len(only_resolved.figure["layout"].get("shapes", [])) < len(response.figure["layout"].get("shapes", []))
 
 
-def test_high_level_mode_lifts_vehicles(ocel, session, state, context_config, store):  # noqa: F811
+def test_high_level_mode_lifts_vehicles(ocel, session, state, context_config, store):
     routes.apply_config("log", context_config, ocel, session, state)
     update_settings("log", SettingsUpdate(location_mode="high"), ocel, session, state)
     results = ready(state)

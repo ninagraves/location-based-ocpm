@@ -52,8 +52,8 @@ from ocelescope_module_location_based_ocpm.instances.profile import (
     sort_rows,
     with_visit_columns,
 )
-from ocelescope_module_location_based_ocpm.instances.visit_profile import visit_profile
 from ocelescope_module_location_based_ocpm.instances.traces import object_traces
+from ocelescope_module_location_based_ocpm.instances.visit_profile import visit_profile
 from ocelescope_module_location_based_ocpm.lineage.lineage import Direction
 from ocelescope_module_location_based_ocpm.timeline.object_timeline import (
     MAX_HANDLING_UNITS,

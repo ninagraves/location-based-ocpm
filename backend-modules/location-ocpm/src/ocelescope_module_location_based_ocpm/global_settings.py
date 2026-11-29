@@ -29,7 +29,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ocelescope_module_location_based_ocpm.derivation.config import DerivationConfig, ProcessingOperations
+from ocelescope_module_location_based_ocpm.derivation.config import (
+    DerivationConfig,
+    ProcessingOperations,
+)
 
 #: Locations: low (the pages show loc^k) or high (they show agg(loc^k)); also the location function ℓ of the visits.
 LocationMode = Literal["low", "high"]

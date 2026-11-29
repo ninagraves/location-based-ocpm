@@ -19,7 +19,11 @@ import polars as pl
 from ocelescope_module_location_based_ocpm.derivation import columns as c
 from ocelescope_module_location_based_ocpm.visits import columns as v
 from ocelescope_module_location_based_ocpm.visits.pipeline import VisitAnalysis
-from ocelescope_module_location_based_ocpm.visits.trace_figure import Axis, relations_for_figure, trace_figure
+from ocelescope_module_location_based_ocpm.visits.trace_figure import (
+    Axis,
+    relations_for_figure,
+    trace_figure,
+)
 
 #: The visit columns of the profile, in table order, with their meaning.
 VISIT_COLUMNS: dict[str, str] = {

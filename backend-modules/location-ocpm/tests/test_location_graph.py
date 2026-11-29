@@ -7,11 +7,19 @@ V_map: c1 ⟨A (e3–e11, excursion ⟨e7, e8⟩), T⟩; c2 ⟨A (excursion ⟨e
 
 import polars as pl
 import pytest
+from test_global_settings import context_config, session, state
 
 from ocelescope_module_location_based_ocpm import configuration_routes as routes
-from ocelescope_module_location_based_ocpm import dfg_routes, location_graph_routes as lg, visit_jobs
-from ocelescope_module_location_based_ocpm.dfg.graph import DfgRequest, directly_follows_graph
-from ocelescope_module_location_based_ocpm.dfg.location_runs import location_frames, location_runs
+from ocelescope_module_location_based_ocpm import dfg_routes, visit_jobs
+from ocelescope_module_location_based_ocpm import location_graph_routes as lg
+from ocelescope_module_location_based_ocpm.dfg.graph import (
+    DfgRequest,
+    directly_follows_graph,
+)
+from ocelescope_module_location_based_ocpm.dfg.location_runs import (
+    location_frames,
+    location_runs,
+)
 from ocelescope_module_location_based_ocpm.global_settings import SettingsUpdate
 from ocelescope_module_location_based_ocpm.location_graph.profile import (
     entries_and_exits,
@@ -21,15 +29,18 @@ from ocelescope_module_location_based_ocpm.location_graph.profile import (
     occupancy,
     visits_at,
 )
-from ocelescope_module_location_based_ocpm.location_graph.sequences import location_graph_frames, visit_location_sequences
-from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import visit_relations_at
+from ocelescope_module_location_based_ocpm.location_graph.sequences import (
+    location_graph_frames,
+    visit_location_sequences,
+)
+from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import (
+    visit_relations_at,
+)
 from ocelescope_module_location_based_ocpm.settings_routes import update_settings
-
-from test_global_settings import context_config, session, state  # noqa: F401 - fixtures
 
 
 @pytest.fixture
-def applied(ocel, session, state, context_config, tmp_path, monkeypatch):  # noqa: F811
+def applied(ocel, session, state, context_config, tmp_path, monkeypatch):
     """The running example with its configuration applied and the visits computed."""
     monkeypatch.setattr(visit_jobs, "STORE_DIR", tmp_path)
     routes.apply_config("log", context_config, ocel, session, state)
@@ -65,7 +76,7 @@ def test_visit_dfg_removes_excursions_and_the_return(applied):
     _, results = applied
     without = visit_relations_at(results.resolved, "A", include_excursions=False)
     with_ = visit_relations_at(results.resolved, "A", include_excursions=True)
-    c1 = lambda rows: rows.filter(pl.col("hu") == "c1")["event"].to_list()  # noqa: E731
+    c1 = lambda rows: rows.filter(pl.col("hu") == "c1")["event"].to_list()
     assert c1(with_) == ["e3", "e4", "e5", "e7", "e8", "e9", "e11"]
     assert c1(without) == ["e3", "e4", "e5", "e11"]  # e7, e8 excursion; e9 moved it back
     assert set(without["visit_object"]) == {"c1 · v1", "c2 · v1", "s1 · v1"}
@@ -87,7 +98,7 @@ def test_location_profile_data(applied):
     assert numbers["n_visits"] == 3 and numbers["n_excursions"] == 2 and len(charts) == 9
 
 
-def test_routes(applied, state):  # noqa: F811
+def test_routes(applied, state):
     derivation, _ = applied
     graph = lg.get_location_graph("log", derivation, state, lg.LocationGraphRequest())
     assert {a.activity for a in graph.activities} <= {"A", "B", "T"} and graph.dropped_handling_units == 1
@@ -99,7 +110,7 @@ def test_routes(applied, state):  # noqa: F811
     assert profile.key_numbers.n_visits == 3 and all(chart.figure["data"] for chart in profile.charts)
 
 
-def test_location_runs_dfg(applied, ocel, session, state):  # noqa: F811
+def test_location_runs_dfg(applied, ocel, session, state):
     derivation, _ = applied
     runs = location_runs(derivation.relations, derivation.loc)
     assert runs.filter(pl.col("hu") == "c1")["location"].to_list() == ["A1", "A2", "B1", "T", "A2", "T"]

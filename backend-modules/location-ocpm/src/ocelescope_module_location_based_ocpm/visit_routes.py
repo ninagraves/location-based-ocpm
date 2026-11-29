@@ -15,8 +15,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ocelescope_module_location_based_ocpm import visit_jobs
-from ocelescope_module_location_based_ocpm.configuration_routes import CurrentDerivation, State
-from ocelescope_module_location_based_ocpm.instances.visit_profile import hu_visits, visit_trace_figure
+from ocelescope_module_location_based_ocpm.configuration_routes import (
+    CurrentDerivation,
+    State,
+)
+from ocelescope_module_location_based_ocpm.instances.visit_profile import (
+    hu_visits,
+    visit_trace_figure,
+)
 from ocelescope_module_location_based_ocpm.visit_jobs import VisitResults, VisitStatus
 from ocelescope_module_location_based_ocpm.visits.trace_figure import Axis
 
@@ -43,7 +49,7 @@ def visits_or_error(state, ocel_id: str) -> VisitResults:
         return visit_jobs.current_visits(state, ocel_id)
     except LookupError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    except Exception as e:  # noqa: BLE001 - the computation's own error, shown to the user
+    except Exception as e:  # the computation's own error, shown to the user
         raise HTTPException(status_code=500, detail=f"Computing the visits failed: {e}") from e
 
 

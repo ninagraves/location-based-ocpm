@@ -31,12 +31,30 @@ from pydantic import BaseModel
 
 from ocelescope_module_location_based_ocpm.derivation import columns as c
 from ocelescope_module_location_based_ocpm.derivation.pipeline import Derivation
-from ocelescope_module_location_based_ocpm.global_settings import VisitSettings, visit_settings
-from ocelescope_module_location_based_ocpm.state import RECENT_PER_LOG, CachedDerivation, ModuleState, VisitJob
-from ocelescope_module_location_based_ocpm.visit_mapping.pipeline import MappingAnalysis, analyse_mapping, derive_mapping_set
-from ocelescope_module_location_based_ocpm.visit_mapping.strategies import StrategyLike, cost_optimal
+from ocelescope_module_location_based_ocpm.global_settings import (
+    VisitSettings,
+    visit_settings,
+)
+from ocelescope_module_location_based_ocpm.state import (
+    RECENT_PER_LOG,
+    CachedDerivation,
+    ModuleState,
+    VisitJob,
+)
+from ocelescope_module_location_based_ocpm.visit_mapping.pipeline import (
+    MappingAnalysis,
+    analyse_mapping,
+    derive_mapping_set,
+)
+from ocelescope_module_location_based_ocpm.visit_mapping.strategies import (
+    StrategyLike,
+    cost_optimal,
+)
 from ocelescope_module_location_based_ocpm.visits import columns as v
-from ocelescope_module_location_based_ocpm.visits.pipeline import VisitAnalysis, analyse_visit_set
+from ocelescope_module_location_based_ocpm.visits.pipeline import (
+    VisitAnalysis,
+    analyse_visit_set,
+)
 
 #: Background threads for the visits; two, so that a new computation does not wait for a superseded one.
 EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="visits")
@@ -283,7 +301,7 @@ def _run(derivation: Derivation, settings: VisitSettings, key: str) -> VisitResu
     results = compute_visits(derivation, settings)
     try:
         results.store = write_store(results, STORE_DIR / f"{key}.duckdb")
-    except Exception:  # noqa: BLE001 - the file is an extra; the pages work without it
+    except Exception:  # the file is an extra; the pages work without it
         results.store = None
     return results
 

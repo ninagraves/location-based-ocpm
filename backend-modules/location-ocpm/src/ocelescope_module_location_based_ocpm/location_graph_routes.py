@@ -14,7 +14,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ocelescope_module_location_based_ocpm import visit_jobs
-from ocelescope_module_location_based_ocpm.configuration_routes import CurrentDerivation, State
+from ocelescope_module_location_based_ocpm.configuration_routes import (
+    CurrentDerivation,
+    State,
+)
 from ocelescope_module_location_based_ocpm.dfg.graph import (
     DfgRequest,
     DirectlyFollowsGraph,
@@ -24,7 +27,9 @@ from ocelescope_module_location_based_ocpm.dfg.graph import (
     selected_traces,
 )
 from ocelescope_module_location_based_ocpm.dfg_routes import _cached, request_key
-from ocelescope_module_location_based_ocpm.location_graph.profile import location_profile
+from ocelescope_module_location_based_ocpm.location_graph.profile import (
+    location_profile,
+)
 from ocelescope_module_location_based_ocpm.location_graph.sequences import (
     BOTTOM,
     DEFAULT_UNLOCATED,
@@ -32,7 +37,10 @@ from ocelescope_module_location_based_ocpm.location_graph.sequences import (
     location_graph_frames,
     visit_location_sequences,
 )
-from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import visit_dfg_frames, visit_relations_at
+from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import (
+    visit_dfg_frames,
+    visit_relations_at,
+)
 from ocelescope_module_location_based_ocpm.visit_jobs import VisitResults
 from ocelescope_module_location_based_ocpm.visit_routes import visits_or_error
 
