@@ -11,6 +11,7 @@ import json
 from collections import OrderedDict
 
 from fastapi import APIRouter, HTTPException
+from ocelescope_backend.app.dependencies import ApiOcel
 from pydantic import BaseModel, Field
 
 from ocelescope_module_location_based_ocpm import visit_jobs
@@ -26,7 +27,7 @@ from ocelescope_module_location_based_ocpm.dfg.graph import (
     resolve_selection,
     selected_traces,
 )
-from ocelescope_module_location_based_ocpm.dfg_routes import _cached, request_key
+from ocelescope_module_location_based_ocpm.dfg_routes import _cached, _frames_for, request_key
 from ocelescope_module_location_based_ocpm.location_graph.profile import (
     location_profile,
 )
@@ -36,6 +37,7 @@ from ocelescope_module_location_based_ocpm.location_graph.sequences import (
     Unlocated,
     location_graph_frames,
     visit_location_sequences,
+    visit_occurrences,
 )
 from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import (
     visit_dfg_frames,
@@ -136,7 +138,8 @@ def get_location_graph(
 
     def frames() -> tuple[LogFrames, int, int]:
         sequences = visit_location_sequences(results.resolved.visits, results.mapping.relations, request.unlocated)
-        return location_graph_frames(sequences), len(sequences.dropped), sequences.steps["hu"].n_unique()
+        occurrences = visit_occurrences(sequences, results.resolved.visits, results.resolved.visit_relations)
+        return location_graph_frames(sequences, occurrences), len(sequences.dropped), sequences.steps["hu"].n_unique()
 
     built, dropped, units = _cached(_frames, frames_key, frames)
     graph = _graph_of(frames_key, built, request.model_copy(update={"excluded_categories": []}))
@@ -144,14 +147,19 @@ def get_location_graph(
 
 
 @router.post("/{ocel_id}/location-graph/visits", operation_id="getVisitDfg")
-def get_visit_dfg(ocel_id: str, derivation: CurrentDerivation, state: State, request: VisitDfgRequest) -> VisitDfg:
-    """The DFG of the visits of V_map to one location: one object per visit, its relations as its trace."""
+def get_visit_dfg(
+    ocel_id: str, ocel: ApiOcel, derivation: CurrentDerivation, state: State, request: VisitDfgRequest
+) -> VisitDfg:
+    """The DFG of the visits of V_map to one location: one object per visit, its relations (or its low-level location
+    runs, `nodes: "locations"`) as its trace; objects of other types involved in the events appear as circles."""
     results, key = _results(state, ocel_id)
-    frames_key = ("visits", key, request.high_level, request.include_excursions)
+    nodes = "activities" if request.nodes == "activities" else "locations"
+    frames_key = ("visits", key, request.high_level, request.include_excursions, nodes)
 
     def frames() -> tuple[LogFrames, int]:
         rows = visit_relations_at(results.resolved, request.high_level, request.include_excursions)
-        return visit_dfg_frames(derivation, rows), rows["visit_object"].n_unique()
+        log = _frames_for(state.cache[ocel_id].key, ocel, derivation, "activities", derivation.loc)
+        return visit_dfg_frames(derivation, rows, nodes, log.e2o), rows["visit_object"].n_unique()
 
     built, n_visits = _cached(_frames, frames_key, frames)
     if n_visits == 0:

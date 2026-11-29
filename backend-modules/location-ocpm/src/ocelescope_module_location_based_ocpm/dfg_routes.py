@@ -132,7 +132,10 @@ def _frames_for(key: str, ocel: OCEL, derivation: Derivation, nodes: str, locati
     return _cached(
         _location_frames,
         (key, nodes, location),
-        lambda: location_frames(location_runs(derivation.relations, location, processing), frames.objects),
+        lambda: location_frames(
+            location_runs(derivation.relations, location, processing, derivation.context.vehicles, derivation.loc),
+            frames.objects,
+        ),
     )
 
 

@@ -22,6 +22,7 @@ import polars as pl
 from ..derivation import columns as c
 from ..dfg import columns as d
 from ..dfg.graph import LogFrames
+from ..dfg.location_nodes import PROCESSING, TRANSFORMATION, VEHICLE_ONLY, default_counts, kind_badges, node_stats
 from ..visits import columns as v
 
 #: Treatment of unlocated relations (step 2).
@@ -107,11 +108,59 @@ def sequence_event_id(hu: pl.Expr, step: pl.Expr) -> pl.Expr:
     return pl.concat_str([hu, pl.lit("@"), step.cast(pl.String).str.zfill(6)])
 
 
-def location_graph_frames(sequences: LocationSequences) -> LogFrames:
+def visit_occurrences(sequences: LocationSequences, visits: pl.DataFrame, visit_relations: pl.DataFrame) -> pl.DataFrame:
+    """The visits of the sequences as an occurrence table (`dfg.location_nodes.OCCURRENCE_COLUMNS`).
+
+    A visit is vehicle-only if all its relations at its location are on vehicles, processing if one of them is a
+    processing operation, transforming if one of them is a transformation event.
+
+    Args:
+        sequences: `visit_location_sequences`.
+        visits: V_map with its properties (`VisitAnalysis.visits`).
+        visit_relations: The relations of the visits (`VisitAnalysis.visit_relations`: visit_id, at_location,
+            is_transformation).
+
+    Returns:
+        pl.DataFrame: One row per visit of the sequences.
+    """
+    transforming = (
+        visit_relations.filter(pl.col("at_location").fill_null(False))
+        .group_by(v.VISIT_ID)
+        .agg(pl.col(c.IS_TRANSFORMATION).fill_null(False).any().alias(TRANSFORMATION))
+    )
+    props = visits.select(
+        v.VISIT_ID,
+        ((pl.col("n_vehicle_relations") == pl.col("n_at_location")) & pl.col(v.HIGH_LEVEL).is_not_null()).alias(VEHICLE_ONLY),
+        (pl.col("n_processing_at_location") > 0).alias(PROCESSING),
+        pl.col("duration").dt.total_seconds(fractional=True).alias("duration"),
+        pl.col("n_relations").alias("n_events"),
+        pl.col("n_internal_shifts").cast(pl.Float64),
+        pl.col("n_external_shifts").cast(pl.Float64),
+    )
+    return (
+        sequences.steps.join(props, on=v.VISIT_ID, how="left")
+        .join(transforming, on=v.VISIT_ID, how="left")
+        .select(
+            sequence_event_id(pl.col(c.HU), pl.col(STEP)).alias(c.EVENT),
+            c.OBJECT_TYPE,
+            pl.col(NODE).alias(c.ACTIVITY),
+            pl.col(VEHICLE_ONLY).fill_null(False),
+            pl.col(PROCESSING).fill_null(False),
+            pl.col(TRANSFORMATION).fill_null(False),
+            "duration",
+            "n_events",
+            "n_internal_shifts",
+            "n_external_shifts",
+        )
+    )
+
+
+def location_graph_frames(sequences: LocationSequences, occurrences: pl.DataFrame | None = None) -> LogFrames:
     """The frames of the location graph: one synthetic event per visit, its activity the visit's location.
 
     Args:
         sequences: `visit_location_sequences`.
+        occurrences: `visit_occurrences` (kinds and statistics of the nodes); None = none.
 
     Returns:
         LogFrames: Frames for `dfg.graph.directly_follows_graph` (no event categories, no processing operations).
@@ -134,4 +183,7 @@ def location_graph_frames(sequences: LocationSequences) -> LogFrames:
         handling_units=objects[d.OBJECT].alias(c.HU),
         processing=pl.Series(c.EVENT, [], dtype=pl.String),
         categories=None,
+        category_badges=kind_badges(occurrences) if occurrences is not None else None,
+        default_counts=default_counts(occurrences) if occurrences is not None else None,
+        node_stats=node_stats(occurrences) if occurrences is not None else None,
     )

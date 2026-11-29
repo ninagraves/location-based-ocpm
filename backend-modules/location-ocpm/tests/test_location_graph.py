@@ -98,13 +98,13 @@ def test_location_profile_data(applied):
     assert numbers["n_visits"] == 3 and numbers["n_excursions"] == 2 and len(charts) == 9
 
 
-def test_routes(applied, state):
+def test_routes(applied, ocel, state):
     derivation, _ = applied
     graph = lg.get_location_graph("log", derivation, state, lg.LocationGraphRequest())
     assert {a.activity for a in graph.activities} <= {"A", "B", "T"} and graph.dropped_handling_units == 1
     bottom = lg.get_location_graph("log", derivation, state, lg.LocationGraphRequest(unlocated="bottom", variant_threshold=100, activities={"coil": ["A", "B", "T", "⊥"]}))
     assert "⊥" in {a.activity for a in bottom.activities}
-    visits = lg.get_visit_dfg("log", derivation, state, lg.VisitDfgRequest(high_level="A", variant_threshold=100, excluded_categories=[]))
+    visits = lg.get_visit_dfg("log", ocel, derivation, state, lg.VisitDfgRequest(high_level="A", variant_threshold=100, excluded_categories=[]))
     assert visits.visits == 3 and visits.activities
     profile = lg.get_location_profile("log", derivation, state, lg.LocationProfileRequest(high_level="A"))
     assert profile.key_numbers.n_visits == 3 and all(chart.figure["data"] for chart in profile.charts)
@@ -131,3 +131,36 @@ def test_location_runs_dfg(applied, ocel, session, state):
     assert dfg_routes.node_location(derivation, "activities") == derivation.loc
     frames = location_frames(runs, derivation.relations.select(pl.col("hu").alias("object"), "object_type").unique())
     assert frames.categories is None and frames.events.height == runs.height
+
+
+def test_location_nodes_have_kinds_defaults_and_statistics(applied, ocel, state):
+    """Nina, 2026-11-29: the location list shows vehicle-only / processing / transforming badges, the default
+    selection leaves vehicle-only locations out and prefers processing and transforming ones, and every location node
+    has statistics (median duration, events, shifts)."""
+    derivation, _ = applied
+    runs = dfg_routes.get_directly_follows_graph("log", ocel, derivation, state, DfgRequest(nodes="locations"))
+    badges = {o.activity: o.categories for o in runs.activity_options}
+    assert badges["T"].get("vehicle_only") and not badges["A1"].get("vehicle_only")
+    assert badges["A1"].get("processing") and badges["A1"].get("transformation")
+    assert "T" not in {a.activity for a in runs.activities}  # vehicle-only: not preselected
+    stats = {s.activity: s for s in runs.node_stats}
+    assert stats["T"].vehicle_share == 1 and stats["A1"].median_events == 2 and stats["A1"].median_internal_shifts is None
+    visits = lg.get_location_graph("log", derivation, state, lg.LocationGraphRequest(variant_threshold=100))
+    by_node = {s.activity: s for s in visits.node_stats}
+    assert by_node["A"].occurrences == 3 and by_node["A"].median_internal_shifts is not None
+    assert by_node["T"].vehicle_share == 1
+    assert "T" not in {a.activity for a in visits.activities}
+
+
+def test_visit_dfg_switch_circles_and_external_shares(applied, ocel, state):
+    """Nina, 2026-11-29: the DFG of the visits to A can show low-level locations instead of activities, other object
+    types appear as circles, and with excursions every node has its share of relations outside A."""
+    derivation, _ = applied
+    request = lg.VisitDfgRequest(high_level="A", variant_threshold=100, excluded_categories=[], include_excursions=True)
+    activities = lg.get_visit_dfg("log", ocel, derivation, state, request)
+    shares = {s.activity: s.external_share for s in activities.node_stats}
+    assert shares["roll"] == 0 and max(shares.values()) > 0  # e7 / e8 (to B, onto T) lie outside A
+    locations = lg.get_visit_dfg("log", ocel, derivation, state, request.model_copy(update={"nodes": "locations"}))
+    nodes = {s.activity: s.external_share for s in locations.node_stats}
+    assert nodes["A1"] == 0 and nodes["B1"] == 1 and nodes["T"] == 1
+    assert {a.activity for a in locations.activity_options} <= {"A1", "A2", "B1", "T", "⊥"}
