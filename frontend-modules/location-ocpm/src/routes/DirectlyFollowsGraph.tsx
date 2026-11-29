@@ -8,7 +8,7 @@
 import { Alert, Box, Group, Loader, SegmentedControl, Stack, Tooltip } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type DfgActivityOption, getDirectlyFollowsGraph } from "../api/locationBasedOcpm";
+import { type DfgActivityOption, type DfgRequest, type DirectlyFollowsGraph, getDirectlyFollowsGraph } from "../api/locationBasedOcpm";
 import { DfgGraph } from "../components/DfgGraph";
 import { arcSettings, DEFAULT_STATE, type DfgNodes, DfgSettings, type DfgState, removeArc, toRequest } from "../components/DfgSettings";
 import { DfgSave } from "../components/DfgSave";
@@ -146,20 +146,71 @@ const NODES_INFO =
   "Activities: one node per activity. Locations: one node per location (ℓ of the settings bar’s Locations: low or high); consecutive events of a handling unit at the same location form one node occurrence, ⊥ = unlocated. Only handling units have locations, so only their object types are shown; event categories do not apply. Each graph keeps its own settings.";
 
 /** The default state of the location graph: no event categories removed (runs are not events). */
-const DEFAULT_LOCATION_STATE: DfgState = { ...DEFAULT_STATE, excludedCategories: [] };
+export const DEFAULT_LOCATION_STATE: DfgState = { ...DEFAULT_STATE, excludedCategories: [] };
 
-/** Sidebar and graph of one log. */
-const DfgContent = ({ ocelId, nodes, nodesSwitch }: { ocelId: string; nodes: DfgNodes; nodesSwitch: React.ReactNode }) => {
-  const initial = nodes === "activities" ? DEFAULT_STATE : DEFAULT_LOCATION_STATE;
-  const [stored, setStored] = usePageState<DfgState>(nodes === "activities" ? `dfg.v6.${ocelId}` : `dfg.locations.v1.${ocelId}`, initial);
+/** The request of the location DFG. */
+const toLocationRequest = (state: DfgState): DfgRequest => toRequest(state, "locations");
+
+/** What a page built on `DfgWorkbench` passes: where its state is kept and how its graph is fetched. */
+export type WorkbenchProps<G extends DirectlyFollowsGraph> = {
+  ocelId: string;
+  /** Key of the page state (settings), e.g. `dfg.v6.<log id>`. */
+  stateKey: string;
+  /** Keys of the sidebar's own state and of the kept layout and view. */
+  sidebarKey: string;
+  viewKey: string;
+  /** Key of the graph's height. */
+  heightKey?: string;
+  initialHeight?: number;
+  initial: DfgState;
+  /** Query key of the graph (the request is appended). */
+  queryKey: unknown[];
+  /** Fetches the graph of a request. */
+  fetchGraph: (request: DfgRequest, signal?: AbortSignal) => Promise<G>;
+  /** Turns the state into the request (default `toRequest`). */
+  request?: (state: DfgState) => DfgRequest;
+  /** Shown left of the event categories in the toolbar. */
+  toolbarExtra?: React.ReactNode;
+  /** Shown at the end of the sidebar (e.g. "Save to session"). */
+  footer?: (base: G, applied: DfgState, pending: boolean) => React.ReactNode;
+  /** Shown above the graph (e.g. notes of the answer). */
+  header?: (graph: G) => React.ReactNode;
+  onSelectActivity?: (activity: string) => void;
+  selectedActivity?: string | null;
+  fileName?: string;
+};
+
+/**
+ * Toolbar, graph and sidebar "Discovery Settings" of a directly-follows graph, with the page's settings kept per log:
+ * the activity DFG and the location DFG of this page, and both graphs of the page "Location graph".
+ */
+export function DfgWorkbench<G extends DirectlyFollowsGraph>({
+  ocelId,
+  stateKey,
+  sidebarKey,
+  viewKey,
+  heightKey = "dfg.height",
+  initialHeight = GRAPH_HEIGHT.initial,
+  initial,
+  queryKey,
+  fetchGraph,
+  request: makeRequest = toRequest,
+  toolbarExtra,
+  footer,
+  header,
+  onSelectActivity,
+  selectedActivity,
+  fileName,
+}: WorkbenchProps<G>) {
+  const [stored, setStored] = usePageState<DfgState>(stateKey, initial);
   // Settings saved by an older version may lack fields: fill them with the defaults.
-  const state = useMemo(() => ({ ...DEFAULT_STATE, ...stored }), [stored]);
+  const state = useMemo(() => ({ ...initial, ...stored }), [stored, initial]);
   const setState = useCallback(
-    (update: (s: DfgState) => DfgState) => setStored((s) => update({ ...DEFAULT_STATE, ...s })),
-    [setStored],
+    (update: (s: DfgState) => DfgState) => setStored((s) => update({ ...initial, ...s })),
+    [setStored, initial],
   );
   const [sidebar, setSidebar] = usePageState<SidebarState>("dfg.sidebar", { width: SIDEBAR_WIDTH.initial, hidden: false });
-  const [height, setHeight] = usePageState<number>("dfg.height", GRAPH_HEIGHT.initial);
+  const [height, setHeight] = usePageState<number>(heightKey, initialHeight);
   // Double click on an arc removes it (Nina, 2026-11-15; double click since 2026-11-20), at once and without a new layout if nothing else waits
   // (Nina, 2026-11-17): it only takes arcs out, in the browser.
   const removeNow = useRef(false);
@@ -192,10 +243,10 @@ const DfgContent = ({ ocelId, nodes, nodesSwitch }: { ocelId: string; nodes: Dfg
   useEffect(() => {
     lastApplied.current = applied;
   }, [applied]);
-  const request = useMemo(() => toRequest(applied, nodes), [applied, nodes]);
+  const request = useMemo(() => makeRequest(applied), [applied, makeRequest]);
   const { data: base, error, isFetching } = useQuery({
-    queryKey: ["locationBasedOcpm", "dfg", ocelId, request],
-    queryFn: ({ signal }) => getDirectlyFollowsGraph(ocelId, request, undefined, undefined, signal),
+    queryKey: [...queryKey, request],
+    queryFn: ({ signal }) => fetchGraph(request, signal),
     placeholderData: keepPreviousData,
   });
   // Arc threshold, arc count, removed arcs and Stay connected: in the browser, without a request (Nina, 2026-11-15).
@@ -226,8 +277,9 @@ const DfgContent = ({ ocelId, nodes, nodesSwitch }: { ocelId: string; nodes: Dfg
           onApplyNow={applyNow}
           sidebarHidden={sidebar.hidden}
           onToggleSidebar={() => setSidebar((s) => ({ ...s, hidden: !s.hidden }))}
-          nodesSwitch={nodesSwitch}
+          nodesSwitch={toolbarExtra}
         />
+        {base && header?.(base)}
         <Box style={{ opacity: isFetching ? 0.6 : 1 }}>
           <DfgGraph
             graph={data}
@@ -240,8 +292,11 @@ const DfgContent = ({ ocelId, nodes, nodesSwitch }: { ocelId: string; nodes: Dfg
             height={height}
             onRemoveArc={onRemoveArc}
             onDeselectActivity={onDeselectActivity}
+            onSelectActivity={onSelectActivity}
+            selectedActivity={selectedActivity}
+            fileName={fileName}
             keepLayout={keepLayout}
-            stateKey={nodes === "activities" ? `dfg.view.${ocelId}` : `dfg.view.locations.${ocelId}`}
+            stateKey={viewKey}
           />
           <HeightHandle height={height} onChange={setHeight} />
         </Box>
@@ -258,8 +313,8 @@ const DfgContent = ({ ocelId, nodes, nodesSwitch }: { ocelId: string; nodes: Dfg
                 colours={colours}
                 state={state}
                 setState={setState}
-                footer={base && <DfgSave ocelId={ocelId} base={base} applied={applied} pending={pending} nodes={nodes} />}
-                stateKey={nodes === "activities" ? `dfg.sidebar.${ocelId}` : `dfg.sidebar.locations.${ocelId}`}
+                footer={base && footer?.(base, applied, pending)}
+                stateKey={sidebarKey}
               />
             </Box>
           </Box>
@@ -267,7 +322,7 @@ const DfgContent = ({ ocelId, nodes, nodesSwitch }: { ocelId: string; nodes: Dfg
       )}
     </Group>
   );
-};
+}
 
 /** The switch "Nodes: activities | locations" and the graph it selects (one content per kind, own settings each). */
 const DfgPage = ({ ocelId }: { ocelId: string }) => {
@@ -286,7 +341,23 @@ const DfgPage = ({ ocelId }: { ocelId: string }) => {
       />
     </Tooltip>
   );
-  return <DfgContent key={nodes} ocelId={ocelId} nodes={nodes} nodesSwitch={nodesSwitch} />;
+  const activities = nodes === "activities";
+  return (
+    <DfgWorkbench
+      key={nodes}
+      ocelId={ocelId}
+      stateKey={activities ? `dfg.v6.${ocelId}` : `dfg.locations.v1.${ocelId}`}
+      sidebarKey={activities ? `dfg.sidebar.${ocelId}` : `dfg.sidebar.locations.${ocelId}`}
+      viewKey={activities ? `dfg.view.${ocelId}` : `dfg.view.locations.${ocelId}`}
+      initial={activities ? DEFAULT_STATE : DEFAULT_LOCATION_STATE}
+      queryKey={["locationBasedOcpm", "dfg", ocelId, nodes]}
+      fetchGraph={(request, signal) => getDirectlyFollowsGraph(ocelId, request, undefined, undefined, signal)}
+      request={activities ? toRequest : toLocationRequest}
+      toolbarExtra={nodesSwitch}
+      footer={(base, applied, pending) => <DfgSave ocelId={ocelId} base={base} applied={applied} pending={pending} nodes={nodes} />}
+      fileName={activities ? undefined : "location-dfg"}
+    />
+  );
 };
 
 /** The page. */

@@ -391,6 +391,8 @@ const DownloadMenu = ({ drawing, fileName }: { drawing: () => Drawing; fileName:
  * @param height Height of the drawing area in pixels.
  * @param onRemoveArc Called when the user double-clicks an arc (to remove it).
  * @param onDeselectActivity Called when the user double-clicks an activity node (to deselect it for all types).
+ * @param onSelectActivity Called when the user clicks an activity node (location graph: select the location).
+ * @param selectedActivity The selected node, outlined in pink.
  * @param fileName Name of a downloaded image, without extension.
  * @param keepLayout Reuse the current layout if the new graph only lacks arcs (`reduceLayout`; set when only arcs were
  *   removed by hand, Nina 2026-11-17): nodes and arcs stay where they are, dragged nodes too.
@@ -408,6 +410,8 @@ export const DfgGraph = ({
   height,
   onRemoveArc,
   onDeselectActivity,
+  onSelectActivity,
+  selectedActivity,
   fileName = "directly-follows-graph",
   keepLayout = false,
   stateKey,
@@ -422,6 +426,8 @@ export const DfgGraph = ({
   height: number;
   onRemoveArc?: (arc: LaidOutArc) => void;
   onDeselectActivity?: (activity: string) => void;
+  onSelectActivity?: (activity: string) => void;
+  selectedActivity?: string | null;
   fileName?: string;
   keepLayout?: boolean;
   stateKey?: string;
@@ -490,13 +496,19 @@ export const DfgGraph = ({
   const { skipFit, ...viewport } = useKeptViewport(`${stateKey}.viewport`, generation);
   const nodes = useMemo(() => {
     const flowNodes = flow?.nodes ?? [];
-    if (dragged.generation !== generation) return flowNodes;
+    // The selected node (location graph) gets a pink outline.
+    const mark = (n: Node<NodeData>) => {
+      const d = n.data as NodeData;
+      const selected = selectedActivity != null && d.kind === "activity" && d.activity === selectedActivity;
+      return selected ? { ...n, style: { ...n.style, outline: "3px solid #CE108A", outlineOffset: 2, borderRadius: 4 } } : n;
+    };
+    if (dragged.generation !== generation) return flowNodes.map(mark);
     // Keep React Flow's state of a node (position, measured size), with the data of the current layout.
     return flowNodes.map((n) => {
       const kept = dragged.nodes.get(n.id);
-      return kept ? { ...kept, data: n.data } : n;
+      return mark(kept ? { ...kept, data: n.data, style: n.style } : n);
     });
-  }, [dragged, flow, generation]);
+  }, [dragged, flow, generation, selectedActivity]);
   const onNodesChange = useCallback(
     (changes: NodeChange<Node<NodeData>>[]) =>
       setDragged(() => ({ generation, nodes: new Map(applyNodeChanges(changes, nodes).map((n) => [n.id, n])) })),
@@ -575,6 +587,11 @@ export const DfgGraph = ({
             event.preventDefault();
             const data = edge.data as ArcData | undefined;
             if (data) onRemoveArc?.(data);
+          }}
+          // A click on an activity selects it where the page offers that (location graph).
+          onNodeClick={(_event, node) => {
+            const data = node.data as NodeData;
+            if (data.kind === "activity") onSelectActivity?.(data.activity);
           }}
           // Double click on an activity deselects it for every object type (Nina, 2026-11-19); no zoom on double click.
           zoomOnDoubleClick={false}
