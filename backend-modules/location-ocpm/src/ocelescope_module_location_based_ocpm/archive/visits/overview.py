@@ -1,4 +1,4 @@
-"""The visit overview (concept note `overview/concepts/Visit Mappings.md`, "Visit Overview").
+"""ARCHIVED: the visit overview (concept note `overview/concepts/Visit Mappings.md`, "Visit Overview").
 
 Aggregations over the per-visit results, for any set of visits:
 - `transfer_relations`: the relations of every transfer μ_j, with their dwell times;
@@ -11,19 +11,22 @@ Aggregations over the per-visit results, for any set of visits:
   (total, min / max / median / mean);
 - `visit_overview`: one row per visit with the counts, properties, durations, shifts and waiting times of
   the overview list, joined from the frames above.
+
+Archived 2026-11-29 (`archive/README.md`): not part of the current concept. Uses the four transfer
+categories of `archive/visits/shifts_four_categories.py`.
 """
 
 from collections.abc import Sequence
 
 import polars as pl
 
-from ..derivation import columns as c
-from . import columns as v
-from .context import Frame
-from .dwell import DWELL_TIME
-from .excursions import BOTTOM
-from .sequence import expand_intervals
-from .shifts import (
+from ...derivation import columns as c
+from ...visits import columns as v
+from ...visits.context import Frame
+from ...visits.dwell import DWELL_TIME
+from ...visits.excursions import BOTTOM
+from ...visits.sequence import expand_intervals
+from .shifts_four_categories import (
     CATEGORY,
     EXTERNAL_SHIFT,
     FROM_POSITION,
@@ -196,7 +199,7 @@ def visit_overview(
 
     Args:
         visits: The visits with their properties and shift summary (e.g. `VisitAnalysis.visits`).
-        inside_outside: Output of `dwell.time_inside_outside`.
+        inside_outside: Output of `archive.visits.inside_outside.time_inside_outside`.
         statistics: Output of `transfer_statistics`; the categories in `categories` become columns.
         waiting_summary: The waiting summary (`waiting_times.waiting.waiting_summary`).
         processing: Output of `processing_statistics` (gives n_processing_activities).

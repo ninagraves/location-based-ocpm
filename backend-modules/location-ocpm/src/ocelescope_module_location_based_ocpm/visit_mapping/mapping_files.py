@@ -26,10 +26,10 @@ def mapping_file_name(level: int, kappa: int, strategy: str) -> str:
     Args:
         level: Location level k.
         kappa: κ_max of the maximal visits.
-        strategy: Short strategy key, e.g. "S6" (used as is in the file name).
+        strategy: Short strategy key, e.g. "S1" (used as is in the file name).
 
     Returns:
-        str: e.g. "visit_mapping_level_3_kappa_3_S6.csv".
+        str: e.g. "visit_mapping_level_3_kappa_3_S1.csv".
     """
     return f"visit_mapping_level_{level}_kappa_{kappa}_{strategy}.csv"
 

@@ -1,25 +1,27 @@
-"""Stops, transfers and shifts of visits (`overview/concepts/Visit Mappings.md`, "identifying shifts").
+"""Stops, transfers and shifts of visits (`overview/concepts/Visits/Deriving Visits.md`, "Shifts",
+^stops-transfers and ^shift-categories).
 
 Let ν = (hu, hl, σ) be a visit with hl ∈ HL (visits at ⊥ have no stops, transfers or shifts).
 - A **stop** of ν is a relation of ν at hl that is not on a vehicle: hat-hl(r) = hl and loc(r) ∉ V.
 - With a_1 < ... < a_m the positions of the stops, the **transfer** μ_j between two consecutive stops is
   the (possibly empty) infix strictly between them, otrace(hu)[a_j + 1 : a_{j+1} - 1], j = 1, ..., m - 1.
-- Every transfer has one category:
+- Every transfer has exactly one of three categories:
   - "stay": μ_j = ⟨⟩ and both stops have the same loc;
-  - "direct shift": μ_j = ⟨⟩ and the stops have different loc;
-  - "vehicle shift": μ_j ≠ ⟨⟩ and every relation of μ_j is on a vehicle (whatever the two stops' loc);
-  - "external shift": μ_j ≠ ⟨⟩ and some relation of μ_j is not on a vehicle (⊥ counts as not on a vehicle).
-  Direct and vehicle shifts are internal shifts.
-  DD-S1: by default a trip on a vehicle outside hl (e.g. a truck not mapped to hl) is a vehicle shift.
-  Option `vehicles_outside_external=True`: a transfer with at least one relation outside hl (on a vehicle
-  or not) is an external shift, so only trips on vehicles mapped into hl stay vehicle shifts.
+  - "internal shift": no stay, and every relation of μ_j is at hl (hat-hl = hl). This covers a direct move
+    between two places (μ_j = ⟨⟩, different loc) and moves on vehicles inside hl (the relations of μ_j
+    are at hl and, as they are no stops, on vehicles);
+  - "external shift": some relation of μ_j is not at hl (hat-hl ≠ hl, including ⊥). Whether a trip on a
+    vehicle is internal or external depends on the vehicle's high-level location: in the running example
+    the truck T is its own high-level location, so a transfer via T is external.
+  Example (running example, κ = 3): m5 = (c2, A, e3-e11) has the transfers stay (e3 -> e4, A1), internal
+  shift (e4 -> e6, A1 -> A2), external shift (e6 -> e9 via e8 at T) and stay (e9 -> e11, A2).
 - The **duration** of a transfer is d(μ_j) = time(σ[a_{j+1}]) - time(σ[a_j + 1]) (leaving the stop with the
   first event of μ_j until arriving at the next stop), and 0 for ⟨⟩.
 Vehicle relations before the first and after the last stop are entry and exit movements, not shifts.
 
 The steps, each a function of its own (eager and lazy polars frames alike):
 1. `add_stops`: on_vehicle and is_stop for every row of the visit relations (`maximal.visit_relations`).
-2. `transfers`: one row per transfer with its category.
+2. `transfers`: one row per transfer with its category (`transfer_category`).
 3. `shift_summary`: per visit the counts per category, the stops, and the location sets L(ν), L_hl(ν),
    L_stop(ν), L_¬v(ν) with the properties "vehicle visit" and "transferring visit".
 """
@@ -36,10 +38,9 @@ from .sequence import add_positions
 
 #: Transfer categories, in the order of the concept.
 STAY = "stay"
-DIRECT_SHIFT = "direct shift"
-VEHICLE_SHIFT = "vehicle shift"
+INTERNAL_SHIFT = "internal shift"
 EXTERNAL_SHIFT = "external shift"
-CATEGORIES = (STAY, DIRECT_SHIFT, VEHICLE_SHIFT, EXTERNAL_SHIFT)
+CATEGORIES = (STAY, INTERNAL_SHIFT, EXTERNAL_SHIFT)
 
 #: Columns of the transfers frame (one row per transfer μ_j).
 J = "j"
@@ -51,7 +52,7 @@ TRANSFER_EVENTS = "transfer_events"
 TRANSFER_LENGTH = "transfer_length"
 #: True if every relation of μ_j is on a vehicle (true for ⟨⟩).
 ALL_ON_VEHICLE = "all_on_vehicle"
-#: True if every relation of μ_j is at the visit's hl (true for ⟨⟩); used for DD-S1.
+#: True if every relation of μ_j is at the visit's hl (true for ⟨⟩): internal or external shift.
 ALL_AT_LOCATION = "all_at_location"
 #: Duration d(μ_j) of the transfer.
 TRANSFER_DURATION = "transfer_duration"
@@ -60,11 +61,9 @@ CATEGORY = "category"
 #: Columns of the shift summary (one row per visit).
 N_STOPS = "n_stops"
 N_STAYS = "n_stays"
-N_DIRECT_SHIFTS = "n_direct_shifts"
-N_VEHICLE_SHIFTS = "n_vehicle_shifts"
-N_EXTERNAL_SHIFTS = "n_external_shifts"
 N_INTERNAL_SHIFTS = "n_internal_shifts"
-#: Total duration of the internal (direct and vehicle) and of the external shifts of a visit.
+N_EXTERNAL_SHIFTS = "n_external_shifts"
+#: Total duration of the internal and of the external shifts of a visit.
 INTERNAL_SHIFT_TIME = "internal_shift_time"
 EXTERNAL_SHIFT_TIME = "external_shift_time"
 #: L(ν): low-level locations of the visit (⊥ left out); L_hl(ν): those at hl; L_stop(ν) = L_hl(ν) \ V;
@@ -80,8 +79,7 @@ IS_TRANSFERRING_VISIT = "is_transferring_visit"
 #: Count column of each category.
 CATEGORY_COUNTS = {
     STAY: N_STAYS,
-    DIRECT_SHIFT: N_DIRECT_SHIFTS,
-    VEHICLE_SHIFT: N_VEHICLE_SHIFTS,
+    INTERNAL_SHIFT: N_INTERNAL_SHIFTS,
     EXTERNAL_SHIFT: N_EXTERNAL_SHIFTS,
 }
 
@@ -111,38 +109,24 @@ def add_stops(
     )
 
 
-def transfer_category(vehicles_outside_external: bool = False) -> pl.Expr:
-    """The category of a transfer from its length, ALL_ON_VEHICLE (and ALL_AT_LOCATION) and the two
-    stops' locations.
-
-    Args:
-        vehicles_outside_external: DD-S1. False (default): a transfer only on vehicles is a vehicle shift,
-            wherever the vehicles are. True: it is a vehicle shift only if all its relations are at hl
-            (vehicles mapped into hl); otherwise it is an external shift.
+def transfer_category() -> pl.Expr:
+    """The category of a transfer from its length, ALL_AT_LOCATION and the two stops' locations.
 
     Returns:
-        pl.Expr: "stay", "direct shift", "vehicle shift" or "external shift".
+        pl.Expr: "stay" (μ_j = ⟨⟩, same loc), "internal shift" (otherwise, if every relation of μ_j is at hl)
+        or "external shift" (some relation of μ_j is not at hl).
     """
     empty = pl.col(TRANSFER_LENGTH) == 0
-    vehicle_only = pl.col(ALL_ON_VEHICLE)
-    if vehicles_outside_external:
-        vehicle_only = vehicle_only & pl.col(ALL_AT_LOCATION)
     return (
         pl.when(empty & (pl.col(FROM_LOC) == pl.col(TO_LOC)))
         .then(pl.lit(STAY))
-        .when(empty)
-        .then(pl.lit(DIRECT_SHIFT))
-        .when(vehicle_only)
-        .then(pl.lit(VEHICLE_SHIFT))
+        .when(pl.col(ALL_AT_LOCATION))
+        .then(pl.lit(INTERNAL_SHIFT))
         .otherwise(pl.lit(EXTERNAL_SHIFT))
     )
 
 
-def transfers(
-    visit_relations: Frame,
-    location: str = "loc",
-    vehicles_outside_external: bool = False,
-) -> Frame:
+def transfers(visit_relations: Frame, location: str = "loc") -> Frame:
     """One row per transfer μ_j between two consecutive stops of a visit, with its category.
 
     How it works:
@@ -151,13 +135,12 @@ def transfers(
     - every other relation gets the number of the stops before it (cumulative sum of is_stop), so the
       relations of μ_j are those with number j that are not stops (relations before the first stop get
       0 and those after the last get m, and neither belongs to a transfer);
-    - per (visit, j), μ_j's events and whether all of them are on a vehicle are aggregated;
+    - per (visit, j), μ_j's events and whether all of them are on a vehicle and at hl are aggregated;
     - an empty μ_j (adjacent stops, a_{j+1} = a_j + 1) gets an empty event list and length 0.
 
     Args:
         visit_relations: Output of `add_stops`.
         location: Column of loc.
-        vehicles_outside_external: DD-S1 option, see `transfer_category` (default False).
 
     Returns:
         Frame: Columns visit_id, hu, visit_high_level, j, from_position, to_position, from_event, to_event,
@@ -207,7 +190,7 @@ def transfers(
                 pl.col("_to_time") - pl.col("_leave_time").fill_null(pl.col("_to_time"))
             ).alias(TRANSFER_DURATION),
         )
-        .with_columns(transfer_category(vehicles_outside_external).alias(CATEGORY))
+        .with_columns(transfer_category().alias(CATEGORY))
         .select(
             v.VISIT_ID,
             c.HU,
@@ -237,8 +220,7 @@ def shift_summary(
 
     For visits at ⊥ all these columns are null (stops and shifts are only defined for hl ∈ HL).
     For a visit at hl ∈ HL without transfers, all counts are 0.
-    n_internal_shifts = n_direct_shifts + n_vehicle_shifts, and
-    n_stays + n_direct_shifts + n_vehicle_shifts + n_external_shifts = n_stops - 1 (if n_stops ≥ 1).
+    n_stays + n_internal_shifts + n_external_shifts = n_stops - 1 (if n_stops ≥ 1).
 
     Args:
         visit_relations: Output of `add_stops`.
@@ -246,8 +228,8 @@ def shift_summary(
         location: Column of loc.
 
     Returns:
-        Frame: One row per visit: visit_id, n_stops, n_stays, n_direct_shifts, n_vehicle_shifts,
-        n_external_shifts, n_internal_shifts, internal_shift_time, external_shift_time, locations, locations_at_hl, stop_locations,
+        Frame: One row per visit: visit_id, n_stops, n_stays, n_internal_shifts, n_external_shifts,
+        internal_shift_time, external_shift_time, locations, locations_at_hl, stop_locations,
         non_vehicle_locations, is_vehicle_visit, is_transferring_visit; sorted by visit_id.
     """
     loc = pl.col(location)
@@ -265,7 +247,7 @@ def shift_summary(
         location_set(~pl.col(v.ON_VEHICLE)).alias(NON_VEHICLE_LOCATIONS),
         (pl.col(c.TIME) - pl.col(c.TIME)).first().alias("_zero"),
     )
-    internal = pl.col(CATEGORY).is_in([DIRECT_SHIFT, VEHICLE_SHIFT])
+    internal = pl.col(CATEGORY) == INTERNAL_SHIFT
     counts = transfers_frame.group_by(v.VISIT_ID).agg(
         *[
             (pl.col(CATEGORY) == category).sum().cast(pl.Int64).alias(column)
@@ -296,9 +278,6 @@ def shift_summary(
             *(pl.col(t).fill_null(zero) for t in times),
         )
         .with_columns(
-            (pl.col(N_DIRECT_SHIFTS) + pl.col(N_VEHICLE_SHIFTS)).alias(
-                N_INTERNAL_SHIFTS
-            ),
             (kind == VEHICLE_VISIT).alias(IS_VEHICLE_VISIT),
             (kind == TRANSFERRING_VISIT).alias(IS_TRANSFERRING_VISIT),
         )
@@ -307,7 +286,6 @@ def shift_summary(
             for col in (
                 N_STOPS,
                 *count_columns,
-                N_INTERNAL_SHIFTS,
                 *times,
                 STOP_LOCATIONS,
                 IS_VEHICLE_VISIT,
@@ -318,7 +296,6 @@ def shift_summary(
             v.VISIT_ID,
             N_STOPS,
             *count_columns,
-            N_INTERNAL_SHIFTS,
             INTERNAL_SHIFT_TIME,
             EXTERNAL_SHIFT_TIME,
             LOCATIONS,

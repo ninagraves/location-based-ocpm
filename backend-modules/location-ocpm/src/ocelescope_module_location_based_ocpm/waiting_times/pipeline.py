@@ -1,4 +1,4 @@
-"""All waiting-time results in one call, with or without visits (DD-W6).
+"""All waiting-time results in one call, with or without visits.
 
 Runs the steps of `scopes.py`, `waiting.py` and (optionally) `durations.py` in order.
 """
@@ -27,7 +27,7 @@ class WaitingAnalysis:
     """The results of `analyse_waiting_times` (eager frames).
 
     Attributes:
-        scopes: One row per scope: the visits at hl ∈ HL, or one whole trace per handling unit
+        scopes: One row per scope: the visits (also at ⊥), or one whole trace per handling unit
             (`scopes.py`).
         scope_relations: One row per scope and relation, with at_location, is_processing_event,
             is_processing and is_storage_removal.
@@ -36,9 +36,9 @@ class WaitingAnalysis:
             attribute also processing_duration, net_waiting_time and negative_waiting_time.
         summary: Per scope: counts, total waiting, storage and remaining time, is_processing_visit
             (`waiting.waiting_summary`); join it to the visits on visit_id.
-        simultaneous_processing: Flag (RQ5): processing operations of one handling unit at the same
-            timestamp (`waiting.simultaneous_processing`); empty if RQ5 holds.
-        negative_waiting_times: Flag (DD-W3): waiting times that become negative after deducting the
+        simultaneous_processing: Flag (DD-W3): processing operations of one handling unit at the same
+            timestamp (`waiting.simultaneous_processing`); empty if there are none.
+        negative_waiting_times: Flag (DD-W2): waiting times that become negative after deducting the
             processing duration; empty without a processing-duration attribute.
     """
 
@@ -58,7 +58,6 @@ def analyse_waiting_times(
     processing: Collection[str] | None = None,
     storage_units: Collection[str] = (),
     storage_removals_reset: bool = True,
-    outside_storage_resets: bool = True,
     zero_wait_at_removal: bool = False,
     skip_simultaneous_removal: bool = False,
     processing_duration: str | None = None,
@@ -73,21 +72,18 @@ def analyse_waiting_times(
             e.g. a saved level mapping (positions are added by AS4 if missing).
         location: Column of loc (null = ⊥).
         visits: The visits to measure in (e.g. `VisitAnalysis.visits`); None = every whole trace is one
-            scope (DD-W6).
+            scope.
         processing: The processing operations P as event ids; None = the transformation events T.
         storage_units: The set W.
-        storage_removals_reset: DD-W5. True (default): removals from storage units are clock events;
+        storage_removals_reset: DD-W4. True (default): removals from storage units are clock events;
             False: they are not (only entry and processing operations reset the clock).
-        outside_storage_resets: DD-W2. True (default): removals from storage units outside the visit's hl
-            (during an excursion) also reset the clock; False: only those inside hl. No effect without
-            visits.
         zero_wait_at_removal: DD-W1. False (default): a processing operation that is itself a storage
             removal waits from the previous clock event, incl. the storage time; True: its waiting time
             is 0 and the time before it is storage time.
-        skip_simultaneous_removal: DD-W4. False (default): a removal at the same timestamp as the next
+        skip_simultaneous_removal: DD-W3. False (default): a removal at the same timestamp as the next
             processing operation resets the clock (waiting time 0); True: that removal is skipped and the
             operation waits from the clock event before.
-        processing_duration: DD-W3. Event attribute (column of `relations`) with the processing duration,
+        processing_duration: DD-W2. Event attribute (column of `relations`) with the processing duration,
             deducted from the waiting time of its own operation; None = not used.
         duration_unit: Unit of a numeric `processing_duration`: "s", "min" or "h".
 
@@ -110,7 +106,7 @@ def analyse_waiting_times(
     srel = scope_relations(rel, scopes, location)
     srel = add_processing(srel, processing)
     units = storage_units if storage_removals_reset else ()
-    srel = add_storage_removals(srel, units, location, outside_storage_resets)
+    srel = add_storage_removals(srel, units, location)
     pieces = time_pieces(
         srel,
         scopes,

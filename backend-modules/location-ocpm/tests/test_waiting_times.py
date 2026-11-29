@@ -106,8 +106,8 @@ def test_default_processing_is_t(running):
 
 @pytest.mark.parametrize("name", ["running", "edge"])
 def test_pieces_add_up_to_duration(name, request):
-    """Waiting + storage + remaining time = d for every visit at hl ∈ HL."""
-    visits = request.getfixturevalue(name).visits.filter(pl.col("high_level").is_not_null())
+    """Waiting + storage + remaining time = d for every visit (also at ⊥)."""
+    visits = request.getfixturevalue(name).visits
     total = visits["total_waiting_time"] + visits["total_storage_time"] + visits["remaining_time"]
     assert total.equals(visits["duration"], check_names=False)
 
@@ -165,11 +165,12 @@ def test_no_storage_units_is_the_earlier_version(derivation, running):
 
 
 def test_edge_waiting_times(edge):
-    """h5: processing on C1 counts for A, paint at B (excursion) counts for B, processing movements."""
+    """h5: processing on C1 counts for A; every processing operation in σ counts, so the processing movement
+    e37 into B (during the excursion of the A visit) counts for the A visit and for the B visit it enters."""
     a = visit(edge, "h5", "A", "e33")
     got = edge.waiting_times.filter(pl.col("visit_id") == a["visit_id"])
-    assert got["end_event"].to_list() == ["e35", "e36"] and hours(got, "piece_duration") == [3, 1]
-    assert (a["exit_event"], a["remaining_time"].total_seconds() / 3600) == ("e40", 6)
+    assert got["end_event"].to_list() == ["e35", "e36", "e37"] and hours(got, "piece_duration") == [3, 1, 1]
+    assert (a["exit_event"], a["remaining_time"].total_seconds() / 3600) == ("e40", 5)
     for first in ("e37", "e40"):  # processing movements into B: entry by processing, w_1 = 0
         b = visit(edge, "h5", "B", first)
         got = edge.waiting_times.filter(pl.col("visit_id") == b["visit_id"])
@@ -188,42 +189,21 @@ def test_waiting_times_carry_activities(edge):
     assert hours(roll, "piece_duration") == [3, 3, 2, 0]
 
 
-def test_outside_storage_resets_option(derivation):
-    """C.6 example m2: by default the removal e8 from B1 (outside A) resets the clock; with
-    outside_storage_resets=False it does not, so after e4 only remaining time follows (9 h)."""
-    kwargs = dict(kappa=2, processing=["e1", "e3", "e4", "e15"], storage_units={"B1"})
-    for outside, labels, durations in (
-        (True, ["waiting", "waiting", "storage", "remaining"], [0, 1, 4, 5]),
-        (False, ["waiting", "waiting", "remaining"], [0, 1, 9]),
-    ):
-        analysis = analyse(
-            derivation.relations, derivation.loc, CONTEXT.agg, CONTEXT.vehicles,
-            outside_storage_resets=outside, **kwargs,
-        )
-        m2 = visit(analysis, "c1", "A", "e3")
-        pieces = analysis.pieces.filter(pl.col("visit_id") == m2["visit_id"])
-        assert pieces["label"].to_list() == labels
-        assert hours(pieces, "piece_duration") == durations
-
-
-def test_outside_storage_resets_edge():
-    """h6 with outside_storage_resets=False: the removal e50 from B2 (in B) no longer resets the clock,
-    so the grind e51 waits 4 h from e48; the inside removal e44 still counts."""
-    relations = edge_relations()
+def test_storage_removal_outside_hl_resets_the_clock(derivation):
+    """m2 = (c1, A, e3-e11): the removal e8 from B1 (outside A, during the excursion) resets the clock, as
+    X_W(σ) has every removal in σ."""
     analysis = analyse(
-        relations, "loc", EDGE_CONTEXT.agg, EDGE_CONTEXT.vehicles, kappa=1, processing=EDGE_P,
-        storage_units=EDGE_CONTEXT.storage_units, outside_storage_resets=False,
+        derivation.relations, derivation.loc, CONTEXT.agg, CONTEXT.vehicles,
+        kappa=2, processing=["e1", "e3", "e4", "e15"], storage_units={"B1"},
     )
-    a = visit(analysis, "h6", "A", "e42")
-    pieces = analysis.pieces.filter(pl.col("visit_id") == a["visit_id"])
-    assert pieces.select("label", "end_event").rows() == [
-        ("storage", "e44"), ("waiting", "e46"), ("waiting", "e48"), ("waiting", "e51"), ("remaining", "e52"),
-    ]
-    assert hours(pieces, "piece_duration") == [5, 3, 4, 4, 2]
+    m2 = visit(analysis, "c1", "A", "e3")
+    pieces = analysis.pieces.filter(pl.col("visit_id") == m2["visit_id"])
+    assert pieces["label"].to_list() == ["waiting", "waiting", "storage", "remaining"]
+    assert hours(pieces, "piece_duration") == [0, 1, 4, 5]
 
 
 def test_skip_simultaneous_removal(edge):
-    """h7: by default (DD-W4) the grind e54 waits 0 after the removal e55 at the same time; with
+    """h7: by default (DD-W3) the grind e54 waits 0 after the removal e55 at the same time; with
     skip_simultaneous_removal the removal is skipped and the grind waits 3 h from the entry."""
     a = visit(edge, "h7", "A", "e53")
     default = edge.pieces.filter(pl.col("visit_id") == a["visit_id"])
@@ -244,7 +224,7 @@ def test_skip_simultaneous_removal(edge):
 
 
 def test_simultaneous_processing_flag(edge):
-    """RQ5 flag: h8 has two processing operations at the same timestamp; AS4 orders them by id."""
+    """DD-W3 flag: h8 has two processing operations at the same timestamp; AS4 orders them by id."""
     flag = edge.simultaneous_processing
     assert flag.select("hu", "events", "n_events").rows() == [("h8", ["e60", "e61"], 2)]
     h8 = edge.waiting_times.filter(pl.col("hu") == "h8")
@@ -252,11 +232,12 @@ def test_simultaneous_processing_flag(edge):
     assert hours(h8, "piece_duration") == [2, 0]
 
 
-def test_bottom_visits_have_no_waiting_times(running):
-    """DD-W7: the ⊥ visit of c5 is no scope, its summary columns are null."""
+def test_bottom_visits_are_scopes(running):
+    """Waiting times are defined for any infix σ, so the ⊥ visit of c5 (e16-e17) is a scope as well: no
+    processing operation, 1 h remaining time."""
     bottom = visit(running, "c5", None, "e16")
-    assert bottom["remaining_time"] is None and bottom["n_processing"] is None
-    assert running.waiting.scopes["high_level"].null_count() == 0
+    assert bottom["n_processing"] == 0 and bottom["remaining_time"].total_seconds() == 3600
+    assert running.waiting.scopes["high_level"].null_count() > 0
 
 
 def test_processing_visit(running):
@@ -266,7 +247,7 @@ def test_processing_visit(running):
 
 
 def test_storage_removals_reset_option(derivation):
-    """DD-W5: storage_removals_reset=False ignores W: m2 has waiting 0, 1 and remaining 9 h."""
+    """DD-W4: storage_removals_reset=False ignores W: m2 has waiting 0, 1 and remaining 9 h."""
     analysis = analyse(
         derivation.relations, derivation.loc, CONTEXT.agg, CONTEXT.vehicles, kappa=2,
         processing=["e1", "e3", "e4", "e15"], storage_units={"B1"}, storage_removals_reset=False,
@@ -278,7 +259,7 @@ def test_storage_removals_reset_option(derivation):
 
 
 def test_edge_ties_waiting_times(edge):
-    """h7 (AS4): the removal e55 comes before the grind e54 at t = 3: storage 3 h, grind waits 0 (DD-W4)."""
+    """h7 (AS4): the removal e55 comes before the grind e54 at t = 3: storage 3 h, grind waits 0 (DD-W3)."""
     a = visit(edge, "h7", "A", "e53")
     pieces = edge.pieces.filter(pl.col("visit_id") == a["visit_id"])
     assert pieces.select("start_event", "end_event", "label").rows() == [
@@ -288,7 +269,7 @@ def test_edge_ties_waiting_times(edge):
 
 
 def test_without_visits_running_example(derivation):
-    """DD-W6 without visits: c1's whole trace e3 ... e14 is one scope (P = {e1, e3, e4, e15}, W = {B1}):
+    """Without visits: c1's whole trace e3 ... e14 is one scope (P = {e1, e3, e4, e15}, W = {B1}):
     waiting 0 (roll e3, first event), 1 h (label e4), storage until the removal e8 (4 h), remaining until
     the trace end e14 (6 h)."""
     waiting = analyse_waiting_times(
@@ -346,7 +327,7 @@ def test_visits_need_positions(derivation):
 
 
 def test_processing_durations():
-    """DD-W3: the duration of the operation itself is deducted from its waiting time; negative ones are
+    """DD-W2: the duration of the operation itself is deducted from its waiting time; negative ones are
     flagged. h5: roll e35 waits 3 h and weigh e36 1 h; durations of 1 h and 4 h give 2 h and -3 h."""
     relations = edge_relations().with_columns(
         pl.when(pl.col("event") == "e35").then(1.0)

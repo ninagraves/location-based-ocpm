@@ -1,10 +1,10 @@
 # Maximal visits
 
 Status: implemented in the backend package and demoed in `notebooks/visits.ipynb`; not used by any page yet.
-Concept: `overview/concepts/Visit Mappings.md` (outside this repo), sections "Visits", "Deriving maximal Visits" (with DD-V1 to DD-V4), "Visit duration" and "implementation".
+Concept: `overview/concepts/Visits/Deriving Visits.md` (outside this repo), sections "Deriving high-level location mapping", "Visit Definition" (with DD-V1 to DD-V4), "Excursions", "Deriving Maximal Visits" and "Visit duration".
 Code: `backend-modules/location-ocpm/src/ocelescope_module_location_based_ocpm/visits/` (paths below are relative to it).
 Tests: `backend-modules/location-ocpm/tests/test_visits.py` (running example and the edge-case example).
-Built on the visits: properties of visits and visit sets, excursions and RQ4 (`docs/resources/visit-properties.md`), stops, transfers and shifts (`docs/resources/shifts.md`), waiting times (`docs/resources/waiting-times.md`), dwell times and the visit overview (`docs/resources/visit-overview.md`), and disjoint mapping sets (`docs/resources/visit-mapping.md`).
+Built on the visits: properties of visits and visit sets, excursions and RQ-H1 (`docs/resources/visit-properties.md`), stops, transfers and shifts (`docs/resources/shifts.md`), waiting times (`docs/resources/waiting-times.md`), dwell times (`notebooks/dwell_times.ipynb`, `visits/dwell.py`), and disjoint mapping sets (`docs/resources/visit-mapping.md`). The visit overview is archived (`docs/archive/visit-overview.md`).
 
 Not implemented (benched or discarded in the concept): cutting visits and excursions (Part B), the general marker/segment version (Part D), and the conditions on the visit itself of DD-V4 (maximum visit duration, maximum number of excursions, maximum time outside, maximum number of other high-level locations; open question to Nina, since cutting by them changes maximality).
 
@@ -28,8 +28,8 @@ Plus a flag: auto-completed locations whose name clashes with a provided high-le
 | Visits | `maximal.py`, `maximal_visits` (intervals per visit id, then `visit_table`) | one row per visit: first, last and exit event, times, duration, counts, interrupted; `visit_table` builds the same table for any visit set |
 | All visit steps | `maximal.py`, `derive_maximal_visits` | relations with visit ids, and the visits |
 | Visit relations | `maximal.py`, `visit_relations` | one row per visit and $r \in R(\nu)$ (incl. excursions), at_location |
-| Flag naming clash | `context.py`, `naming_clashes` | unmapped locations whose name is a high-level location of $agg$ (e.g. B unmapped and B1 → B) |
-| All | `pipeline.py`, `analyse_visits` | `VisitAnalysis`: derives $\vmax$ and runs `analyse_visit_set` on it (properties, excursions, shifts, dwell times, waiting times, overview; `docs/resources/visit-overview.md`) |
+| Flag naming clash (F6) | `context.py`, `naming_clashes` | unmapped locations whose name is a high-level location of $agg$ (e.g. B unmapped and B1 → B); computed by the location derivation (`Derivation.flags.f6`) |
+| All | `pipeline.py`, `analyse_visits` | `VisitAnalysis`: derives $\vmax$ and runs `analyse_visit_set` on it (properties, excursions, shifts, dwell times and time spent at locations, waiting times, RQ-H1) |
 
 Column names are in `columns.py`.
 All functions take and return polars frames, eager or lazy alike; nothing iterates over rows.
@@ -66,7 +66,6 @@ None (not on a page yet).
 - `ignore_vehicles` (DD-V2, default `False`): see section 2.
 - `agg`, `vehicles`: the location context; until they are inputs of the tool, read with `context.location_context` from a table (e.g. `data/running_example/inputs/locations.csv`).
 - `processing`: $P$ as event ids; default $T$; only for the AS4 order.
-- `vehicles_outside_external`: a shift option, see `docs/resources/shifts.md`.
 
 ## 6. Where it lives in the code
 

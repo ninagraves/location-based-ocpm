@@ -41,7 +41,7 @@ LOCATIONS = [
 #: Traces: hu -> list of (event, hour, activity, is_movement, is_transformation, is_processing, loc).
 #: None as loc is ⊥.
 TRACES = {
-    # h1: all four transfer categories in one visit to A; T is visited twice (cut, gap 4 > κ).
+    # h1: all three transfer categories in one visit to A; T is visited twice (cut, gap 4 > κ).
     "h1": [
         ("e1", 0, "produce", False, True, True, "A1"),
         ("e2", 1, "label", False, False, False, "A1"),
@@ -125,7 +125,7 @@ TRACES = {
         ("e56", 5, "label", False, False, False, "A1"),
         ("e58", 6, "load truck", True, False, False, "T"),
     ],
-    # h8: two processing operations at the same timestamp (violates RQ5; flagged, not blocking): AS4
+    # h8: two processing operations at the same timestamp (flagged by DD-W3, not blocking): AS4
     # orders them by event id, so the roll e61 waits 0 after the grind e60.
     "h8": [
         ("e59", 0, "crane move", True, False, False, "A1"),

@@ -1,4 +1,5 @@
-"""The predefined strategies (working note, sections 5.1 and 6.2) and how a strategy is chosen.
+"""The predefined strategies S1 to S5 (working note, section 5.1; S1 and S2 also in
+`overview/concepts/Visits/Visit mapping.md`, "Strategies") and how a strategy is chosen.
 
 | key | name | kind |
 |---|---|---|
@@ -7,9 +8,10 @@
 | S3 | vehicle-only absorb | local rule `sweep.vehicle_only` |
 | S4 | later wins | local rule `sweep.later_wins` |
 | S5 | cost-optimal: n_visits + λ · n_nonconforming | global, weighted (`cost_optimal(lam)`) |
-| S6 | integrating domain knowledge (S7 in the working note) | global, lexicographic with the hard rule (`domain_knowledge(storage_tie_break)`) |
 
-"S7" is accepted as an alias of "S6" (the working note numbered it S7; Nina's note calls it S6).
+S6 (integrating domain knowledge) is archived (`archive/visit_mapping/strategies.py`), as Nina is redoing it;
+`archive.visit_mapping.strategies.domain_knowledge()` returns a strategy object that every function here
+still accepts.
 A strategy argument can be one of these keys, a local rule (a function `SweepStep -> bool`), or a
 `optimal.GlobalStrategy` (e.g. from `optimal.lexicographic` or `optimal.weighted`: the custom strategies).
 """
@@ -17,7 +19,7 @@ A strategy argument can be one of these keys, a local rule (a function `SweepSte
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .optimal import GlobalStrategy, lexicographic, optimal_segmentation, weighted
+from .optimal import GlobalStrategy, optimal_segmentation, weighted
 from .sweep import (
     Rule,
     Segment,
@@ -34,18 +36,6 @@ from .traces import Trace
 #: except b6, λ < 1 all except b8 (working note 5.2).
 DEFAULT_LAMBDA = 0.5
 
-#: The criteria of S6 in order (working note 6.2, there called S7), with the hard rule R1. The storage
-#: tie-break (Nina, 2026-11-02) comes before the durations and can be switched off (`domain_knowledge`).
-S6_CRITERIA = (
-    "n_conforming_processing",
-    "n_stays",
-    "n_nonconforming",
-    "n_vehicle_visits",
-    "n_storage_stay_relations",
-    "duration_sq",
-)
-
-
 def cost_optimal(lam: float = DEFAULT_LAMBDA) -> GlobalStrategy:
     """S5 cost-optimal segmentation: minimise number of visits + λ · number of non-conforming relations.
 
@@ -58,32 +48,6 @@ def cost_optimal(lam: float = DEFAULT_LAMBDA) -> GlobalStrategy:
     return weighted(
         {"n_visits": 1.0, "n_nonconforming": lam}, name=f"S5 cost-optimal (λ = {lam:g})"
     )
-
-
-def domain_knowledge(storage_tie_break: bool = True) -> GlobalStrategy:
-    """S6 integrating domain knowledge: hard rule R1, then lexicographically max conforming processing,
-    min stays, min non-conforming relations, min vehicle visits, (storage tie-break) max relations in stays
-    at high-level locations with a storage unit, max Σ d².
-
-    Args:
-        storage_tie_break: Use the storage tie-break (Nina, 2026-11-02; default True). It decides ties such
-            as b7 (then (A e26) (B e31–e34)) and x2 (then A B B B B B) in favour of the stay at the high-level
-            location with storage units; without it, the longer visit wins.
-
-    Returns:
-        GlobalStrategy: The lexicographic strategy.
-    """
-    criteria = (
-        S6_CRITERIA
-        if storage_tie_break
-        else tuple(k for k in S6_CRITERIA if k != "n_storage_stay_relations")
-    )
-    name = (
-        "S6 domain knowledge"
-        if storage_tie_break
-        else "S6 domain knowledge (no storage tie-break)"
-    )
-    return lexicographic(criteria, no_sacrifice_to_vehicles=True, name=name)
 
 
 @dataclass(frozen=True)
@@ -106,11 +70,7 @@ STRATEGIES: dict[str, Callable[[], LocalStrategy | GlobalStrategy]] = {
     "S3": lambda: LocalStrategy(vehicle_only, "S3 vehicle-only"),
     "S4": lambda: LocalStrategy(later_wins, "S4 later wins"),
     "S5": cost_optimal,
-    "S6": domain_knowledge,
 }
-
-#: Other names of strategy keys.
-ALIASES = {"S7": "S6"}
 
 #: A strategy argument: a key of STRATEGIES, a rule, a LocalStrategy or a GlobalStrategy.
 StrategyLike = str | Rule | LocalStrategy | GlobalStrategy
@@ -120,7 +80,7 @@ def resolve_strategy(strategy: StrategyLike) -> LocalStrategy | GlobalStrategy:
     """Turn a strategy argument into a strategy object.
 
     Args:
-        strategy: A key of `STRATEGIES` ("S1" to "S6", or the alias "S7"), a local rule, or a strategy object.
+        strategy: A key of `STRATEGIES` ("S1" to "S5"), a local rule, or a strategy object.
 
     Returns:
         LocalStrategy | GlobalStrategy: The strategy.
@@ -128,7 +88,6 @@ def resolve_strategy(strategy: StrategyLike) -> LocalStrategy | GlobalStrategy:
     if isinstance(strategy, LocalStrategy | GlobalStrategy):
         return strategy
     if isinstance(strategy, str):
-        strategy = ALIASES.get(strategy, strategy)
         if strategy not in STRATEGIES:
             raise ValueError(
                 f"Unknown strategy {strategy!r}; use one of {sorted(STRATEGIES)}."

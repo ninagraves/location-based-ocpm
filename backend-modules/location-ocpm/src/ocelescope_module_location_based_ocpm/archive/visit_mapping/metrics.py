@@ -1,4 +1,10 @@
-"""Evaluation metrics of a mapping set (working note, section 7), for one or several handling units.
+"""ARCHIVED (2026-11-29): evaluation metrics of a mapping set (working note, section 7), for one or several
+handling units.
+
+Archived because the current concept (`overview/concepts/Visits/Visit mapping.md`) has no metrics for mapping
+sets (Nina, 2026-11-29: "we ignore the metrics"). `visit_mapping.pipeline.derive_mapping_set` used to return
+them as `MappingAnalysis.metrics`; `archive.visit_mapping.pipeline.mapping_set_metrics(analysis, ...)` computes
+them for any `MappingAnalysis`.
 
 For a handling unit, its visits in V_map form a visit sequence ⟨ν_1, ..., ν_r⟩. A visit is a **stay** if
 it has a stop, otherwise a vehicle visit (all located relations on vehicles), a transferring visit, or a
@@ -21,7 +27,7 @@ hu handling units), the description as subscript.
 | duration | mean_duration, median_duration | d = time(exit event) - time(first event) |
 | p^r_conf | n_conforming, n_relations, p_conf | relations at their visit's hl / all relations |
 | p^e_agr | n_agreeing, n_events, p_agr | events agreeing under the visit mapping vl_V / all events (also per hu: its events) |
-| N^e_agr,lost, N^e_agr,gain | n_agr_lost, n_agr_gain | events agreeing under \\hat{hl} but not under vl_V, and vice versa (pooled only; `visits.visit_location`) |
+| N^e_agr,lost, N^e_agr,gain | n_agr_lost, n_agr_gain | events agreeing under \\hat{hl} but not under vl_V, and vice versa (pooled only; `archive.visits.visit_agreement`) |
 
 The direction in which each metric is better (↑, ↓, or – for descriptive ones) is `METRIC_DIRECTIONS`; it is
 shown in the hovers of the trace figure.
@@ -35,11 +41,11 @@ from datetime import timedelta
 
 import polars as pl
 
-from ..derivation import columns as c
-from ..visits import columns as v
-from ..visits.maximal import visit_relations, visit_table
-from ..visits.order import processing_flag
-from ..visits.properties import (
+from ...derivation import columns as c
+from ...visits import columns as v
+from ...visits.maximal import visit_relations, visit_table
+from ...visits.order import processing_flag
+from ...visits.properties import (
     KIND,
     N_PROCESSING_AT_LOCATION,
     N_VEHICLE_RELATIONS,
@@ -51,9 +57,9 @@ from ..visits.properties import (
     visit_properties,
     with_positions,
 )
-from ..visits.sequence import add_positions
-from ..visits.shifts import add_stops
-from ..visits.visit_location import (
+from ...visits.sequence import add_positions
+from ...visits.shifts import add_stops
+from ..visits.visit_agreement import (
     AGREEMENT_METRIC_COLUMNS,
     agreement_changes,
     agreement_metrics,
@@ -107,7 +113,7 @@ class MappingMetrics:
         per_hu: One row per handling unit with `SUMMARY_COLUMNS`.
         pooled: One row with `SUMMARY_COLUMNS`, pooled over the handling units.
         events: One row per event: agreement under \\hat{hl} and under vl_V and its change ("lost", "gained",
-            null; `visits.visit_location.agreement_changes`); None if the set is not disjoint and covering
+            null; `archive.visits.visit_agreement.agreement_changes`); None if the set is not disjoint and covering
             (then the agreement metrics are null).
     """
 
@@ -294,7 +300,7 @@ def summarise(
 def agreement_summaries(
     relations: pl.DataFrame, mapping: pl.DataFrame
 ) -> tuple[pl.DataFrame | None, pl.DataFrame, pl.DataFrame]:
-    """Agreement under vl_V, pooled and per handling unit (`visits.visit_location`).
+    """Agreement under vl_V, pooled and per handling unit (`archive.visits.visit_agreement`).
 
     Args:
         relations: Relations with hu, event, position, high_level.

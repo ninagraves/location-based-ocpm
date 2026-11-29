@@ -6,12 +6,13 @@ Per handling unit, a mapping set is a segmentation of its trace into consecutive
 - `traces.py`: the per-trace input of the strategies (relations and maximal visits of one handling unit).
 - `sweep.py`: the sweep along the trace with a local rule (absorb or split each excursion): S1 to S4.
 - `optimal.py`: the best segmentation of a whole trace by additive criteria (lexicographic or weighted):
-  S5, S6 and custom strategies.
-- `strategies.py`: the predefined strategies and how to choose one.
+  S5 and custom strategies (S6 is archived).
+- `strategies.py`: the predefined strategies S1 to S5 and how to choose one.
 - `segments.py`: from segments (hu, first and last position) to a visits table (`visits.maximal.visit_table`).
-- `metrics.py`: evaluation metrics of a mapping set, for one or several handling units.
-- `pipeline.py`: everything in one call (`derive_mapping_set`, `compare_strategies`), and shifts, waiting
-  times and the visit overview on a mapping set (`analyse_mapping`).
+- `pipeline.py`: everything in one call (`derive_mapping_set`), and properties, shifts, dwell and waiting
+  times on a mapping set (`analyse_mapping`).
+The evaluation metrics of mapping sets, the comparison of strategies by them and S6 are archived
+(`archive/visit_mapping/`).
 - `mapping_files.py`: save and load a mapping set.
 Documented in `docs/resources/visit-mapping.md`.
 """

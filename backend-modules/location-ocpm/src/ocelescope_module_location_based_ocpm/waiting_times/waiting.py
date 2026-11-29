@@ -1,48 +1,48 @@
 """Processing operations, storage removals and the timed pieces of a scope: waiting, storage and remaining time
-(section "Waiting Times" of `overview/concepts/Visit Mappings.md`, design decisions DD-W1 to DD-W7).
+(`overview/concepts/General Concepts and Notations.md`, "Waiting Times", ^waiting-times, DD-W1 to DD-W4).
 
-Inputs: processing operations P ⊆ E (a separate input in the concept; here the transformation events T are
-used if no P is given; P ∩ M ≠ ∅ is allowed) and storage units W ⊆ L (optional; none = no storage removals).
+Inputs: processing operations P ⊆ E (here the transformation events T are used if no P is given; P ∩ M ≠ ∅
+is allowed) and storage units W ⊆ L (optional; none = no storage removals).
 
-The **scope** ν = (hu, hl, σ) the waiting times are measured in is either a visit with hl ∈ HL, or, if no
-visits are given (DD-W6), the whole trace of a handling unit (σ = otrace(hu), no hl; `scopes.py`).
+The **scope** σ the waiting times are measured in is an infix of otrace(hu): a visit ν = (hu, hl, σ) (also
+at hl = ⊥), or, if no visits are given, the whole trace of a handling unit (σ = otrace(hu); `scopes.py`).
 Let σ = otrace(hu)[i:k] (ordered by seq, AS4), x the position of e_out(ν) (x = k + 1, or x = k if the trace
-ends with σ; for a whole trace x = k), and loc_j = loc((e_j, hu)). Visits at ⊥ are no scopes (DD-W7).
-- **Processing positions** Q(ν) = {j ∈ {i, ..., k} | e_j ∈ P and hat-hl((e_j, hu)) = hl}: only processing at hl
-  counts (one during an excursion counts for the visit to its own location). Since loc is the location
-  after the event, a processing movement from hl to hl' is at hl'. Processing on a vehicle mapped into hl
-  counts. For a whole trace, every located processing operation counts (loc_j ≠ ⊥, as DD-W7).
-- **Storage removals** X_W(ν) = {j ∈ {i+1, ..., k} | loc_{j-1} ∈ W and loc_j ∉ W}: the events that take hu
-  out of a storage unit, anywhere (also outside hl, during an excursion; Nina 2026-10-31). Option
-  `outside_storage_resets=False` counts only storage units inside hl (agg(loc_{j-1}) = hl). A move between
-  two storage units is no removal; ⊥ after a storage unit counts as a removal (loc_j ∉ W).
-- **Clock events** c_0 = i < c_1 < ... < c_s: the positions in {i} ∪ Q(ν) ∪ X_W(ν), followed by c_{s+1} = x.
-- The **piece** ending at c_l (l = 1, ..., s + 1) lasts time(e_{c_l}) - time(e_{c_{l-1}}) and is labelled by its
-  end: "waiting" if c_l ∈ Q(ν), "storage" if c_l ∈ X_W(ν) \\ Q(ν), "remaining" if l = s + 1.
+ends with σ; for a whole trace x = k), and loc_j = loc((e_j, hu)).
+- **Processing positions** Q(σ) = {j ∈ {i, ..., k} | e_j ∈ P}: every processing operation in σ, wherever it
+  happens (also during an excursion and at ⊥).
+- **Storage removals** X_W(σ) = {j ∈ {i+1, ..., k} | loc_{j-1} ∈ W and loc_j ∉ W}: the events that take hu
+  out of a storage unit, anywhere in σ. A move between two storage units is no removal; ⊥ after a storage
+  unit counts as a removal (loc_j ∉ W).
+- **Clock events** c_1 = i < c_2 < ... < c_s: the positions in {i} ∪ Q(σ) ∪ X_W(σ), followed by c_{s+1} = x.
+- The **piece** ending at c_l (l = 2, ..., s + 1) lasts time(e_{c_l}) - time(e_{c_{l-1}}) and is labelled by its
+  end: "waiting" if c_l ∈ Q(σ), "storage" if c_l ∈ X_W(σ) \\ Q(σ), "remaining" if l = s + 1. The waiting
+  piece of a processing operation is its waiting time w_hu(p); the storage and remaining pieces are the
+  steps in between (waiting + storage + remaining time = d, the duration of the scope).
   Every processing operation gets one waiting time; one at the entry gets 0 (an extra piece of length 0).
-- **Processing operations that are themselves storage removals** (c_l ∈ Q(ν) ∩ X_W(ν)): by the concept
-  (Nina, 2026-11-01) the piece before them is their waiting time, so it includes the time until and in
-  storage. Option `zero_wait_at_removal=True` gives the earlier behaviour instead: that piece is storage
-  time and the operation gets a waiting time of 0. Removals by other events reset the clock in both modes.
-- **Removal at the same timestamp as a processing operation** (DD-W4, Nina 2026-11-01): by AS4 the
-  removing movement comes first, so the processing operation waits 0. Option
-  `skip_simultaneous_removal=True` skips such a removal instead (it is no clock event), so the processing
-  operation waits from the clock event before it, including the storage time.
-- **Timestamps are completion times** (DD-W3, Nina 2026-11-01): a waiting time contains the processing time
-  of its own operation. A later processing-duration attribute would deduct the duration of that operation
-  (not of the previous one) and flag negative waiting times.
-- waiting + storage + remaining time = d, the duration of the scope. With W = ∅ (or without removals as clock
-  events, DD-W5) there are only waiting and remaining pieces.
+- **DD-W1, processing operations that are themselves storage removals** (c_l ∈ Q(σ) ∩ X_W(σ)): by default
+  the piece before them is their waiting time, so it includes the time until and in storage. Option
+  `zero_wait_at_removal=True`: that piece is storage time and the operation gets a waiting time of 0.
+  Removals by other events reset the clock in both modes.
+- **DD-W2, timestamps are completion times**: a waiting time contains the processing time of its own
+  operation. An optional processing-duration attribute deducts the duration of that operation and flags
+  negative waiting times (`durations.py`).
+- **DD-W3, removal at the same timestamp as a processing operation**: by AS4 the removing movement comes
+  first, so the processing operation waits 0. Option `skip_simultaneous_removal=True` skips such a removal
+  instead (it is no clock event), so the processing operation waits from the clock event before it,
+  including the storage time. Two simultaneous processing operations are flagged
+  (`simultaneous_processing`).
+- **DD-W4**: removals from storage units are clock events by default; option `storage_removals_reset=False`
+  of `pipeline.analyse_waiting_times` turns them off (then there are only waiting and remaining pieces).
 
 The steps, each a function of its own (eager and lazy polars frames alike):
 0. `scopes.py`: the scopes and their relations (`visit_scopes` or `trace_scopes`, then `scope_relations`).
-1. `add_processing`: is_processing_event (e ∈ P) and is_processing (e ∈ P at the visit's hl).
+1. `add_processing`: is_processing_event and is_processing (both e ∈ P).
 2. `add_storage_removals`: is_storage_removal.
 3. `time_pieces`: one row per piece with its label and duration.
 4. `waiting_times`: the waiting pieces only (one per processing operation).
 5. `waiting_summary`: per visit the number of processing operations and storage removals, and the total
    waiting, storage and remaining time.
-6. `simultaneous_processing`: flag (RQ5) for two processing operations of one handling unit at the same
+6. `simultaneous_processing`: flag (DD-W3) for two processing operations of one handling unit at the same
    timestamp.
 """
 
@@ -89,20 +89,22 @@ N_EVENTS = "n_events"
 def add_processing(
     visit_relations: Frame, processing: Collection[str] | None = None
 ) -> Frame:
-    """Add is_processing_event (e ∈ P) and is_processing (e ∈ P and at the visit's high-level location).
+    """Add is_processing_event and is_processing (both e ∈ P): every processing operation in σ counts.
+
+    is_processing is the column the clock events use (Q(σ)); it equals is_processing_event since the concept
+    counts every processing operation of the scope, wherever it happens.
 
     Args:
-        visit_relations: Output of `scopes.scope_relations` (columns event, at_location; and
-            is_transformation if `processing` is None).
+        visit_relations: Output of `scopes.scope_relations` (column event; and is_transformation if
+            `processing` is None).
         processing: The processing operations P as event ids; None = the transformation events T (column
             is_transformation), the implementation default decided by Nina (2026-10-31).
 
     Returns:
-        Frame: `visit_relations` with the columns is_processing_event and is_processing (e ∈ P and the
-        relation at the scope's hl; for a whole trace: located).
+        Frame: `visit_relations` with the columns is_processing_event and is_processing.
     """
     return visit_relations.with_columns(processing_flag(processing).alias(v.IS_PROCESSING_EVENT)).with_columns(
-        (pl.col(v.IS_PROCESSING_EVENT) & pl.col(v.AT_LOCATION)).alias(v.IS_PROCESSING)
+        pl.col(v.IS_PROCESSING_EVENT).alias(v.IS_PROCESSING)
     )
 
 
@@ -110,23 +112,18 @@ def add_storage_removals(
     visit_relations: Frame,
     storage_units: Collection[str] = (),
     location: str = "loc",
-    outside_storage_resets: bool = True,
 ) -> Frame:
     """Add is_storage_removal: the relation takes the handling unit out of a storage unit.
 
     A relation at position j > i (not the first one of the visit) is a storage removal iff the previous
     relation of the handling unit is in a storage unit and this one is not: loc_{j-1} ∈ W and loc_j ∉ W.
-    By default (Nina's concept, 2026-10-31) the storage unit may lie outside the visit's high-level location
-    (during an excursion). With `outside_storage_resets=False`, only storage units inside hl count, i.e.
-    additionally agg(loc_{j-1}) = hl (DD-W2); for a whole trace (no hl) this option has no effect.
+    The storage unit may lie anywhere, also outside the visit's high-level location (during an excursion).
 
     Args:
-        visit_relations: Output of `scopes.scope_relations` (columns visit_id, position, first_position,
-            visit_high_level and `location`).
+        visit_relations: Output of `scopes.scope_relations` (columns visit_id, position, first_position and
+            `location`).
         storage_units: The set W; empty = no removals.
         location: Column of loc (null = ⊥, which is not a storage unit).
-        outside_storage_resets: True (default, concept): removals from any storage unit count; False: only
-            removals from storage units at the visit's high-level location (needs the column high_level).
 
     Returns:
         Frame: `visit_relations` with the column is_storage_removal.
@@ -138,10 +135,6 @@ def add_storage_removals(
         & previous_in_w.fill_null(False)
         & ~in_w
     )
-    if not outside_storage_resets:
-        previous_hl = pl.col(v.HIGH_LEVEL).shift(1).over(v.VISIT_ID, order_by=v.POSITION)
-        inside = pl.col(v.VISIT_HIGH_LEVEL).is_null() | (previous_hl == pl.col(v.VISIT_HIGH_LEVEL)).fill_null(False)
-        removal = removal & inside
     return visit_relations.with_columns(removal.alias(v.IS_STORAGE_REMOVAL))
 
 
@@ -177,10 +170,10 @@ def time_pieces(
             `visit_relations`.
         activity: Column of the activity in `visit_relations`; if the column is missing, the activity
             columns are left out.
-        zero_wait_at_removal: False (default, the concept since 2026-11-01): a processing operation that
+        zero_wait_at_removal: False (default, DD-W1): a processing operation that
             takes the handling unit out of a storage unit waits from the previous clock event, including
             the storage time. True: the time before it is storage time and its waiting time is 0.
-        skip_simultaneous_removal: False (default, DD-W4, Nina 2026-11-01): a removal by another event at
+        skip_simultaneous_removal: False (default, DD-W3): a removal by another event at
             the same timestamp as the next processing operation resets the clock, so that operation waits
             0 (by AS4 the removing movement comes first). True: such a removal is skipped, i.e. it is no
             clock event, and the processing operation waits from the clock event before it (the time in
@@ -348,11 +341,11 @@ def waiting_summary(visits: Frame, pieces: Frame) -> Frame:
 def simultaneous_processing(
     relations: Frame, processing: Collection[str] | None = None
 ) -> Frame:
-    """Flag (RQ5, not a blocking error): two or more processing operations of one handling unit at the same
-    timestamp.
+    """Flag (DD-W3, not a blocking error; F7 on the Overview page): two or more processing operations of one
+    handling unit at the same timestamp.
 
-    RQ5 assumes there are none; if there are, AS4 orders them by event id, so the later one waits 0 after
-    the earlier one. The flag lists them so they can be checked.
+    AS4 orders them by event id, so the later one waits 0 after the earlier one (which is not wrong). The
+    flag lists them so they can be checked.
 
     Args:
         relations: One row per hu-event relation with columns hu, event, time (and is_transformation if
