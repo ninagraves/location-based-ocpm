@@ -4,8 +4,9 @@ The log's frames, the traces of a selection and the answers are cached (small LR
 key of the current derivation, so that moving a slider only reruns the cheap steps. Whenever a new derivation is
 cached (a configuration applied, or recomputed after a filter change), the default graph is computed in the
 background (`precompute_default_graph`), so the page opens without waiting (Nina, 2026-11-16).
-With `nodes: "locations"` the graph has the location runs of the handling units as nodes (`dfg/location_runs.py`),
-at ℓ of the settings bar's Locations switch (loc^k, or hl^k with high); their frames are cached by derivation key and ℓ.
+With `nodes: "locations"` or `"high_level_locations"` the graph has the location runs of the handling units as nodes
+(`dfg/location_runs.py`), at ℓ = loc^k or hl^k (chosen on the page, independent of the settings bar's Locations
+switch; Nina, 2026-11-29); their frames are cached by derivation key and ℓ.
 """
 
 import logging
@@ -28,6 +29,7 @@ from ocelescope_module_location_based_ocpm.dfg.graph import (
     DfgRequest,
     DirectlyFollowsGraph,
     LogFrames,
+    NodeKind,
     directly_follows_graph,
     included_traces,
     log_frames,
@@ -35,8 +37,7 @@ from ocelescope_module_location_based_ocpm.dfg.graph import (
     selected_traces,
 )
 from ocelescope_module_location_based_ocpm.dfg.location_runs import location_frames, location_runs
-from ocelescope_module_location_based_ocpm.global_settings import effective_location_mode
-from ocelescope_module_location_based_ocpm.state import CachedDerivation, ModuleState
+from ocelescope_module_location_based_ocpm.state import CachedDerivation
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -105,22 +106,20 @@ def request_key(request: DfgRequest) -> str:
     return repr((types, request.variant_threshold, variants, activities, categories, request.nodes))
 
 
-def node_location(derivation: Derivation, state: ModuleState | None, ocel_id: str) -> str:
-    """Column of ℓ for the location DFG: hl^k with the settings bar's Locations: high, else loc^k.
+def node_location(derivation: Derivation, nodes: NodeKind) -> str:
+    """Column of ℓ for a location DFG: hl^k for `nodes: "high_level_locations"`, else loc^k.
+
+    Without configured high-level locations hl^k is the identity, so both location kinds give the same graph
+    (the page then disables "High-level locations").
 
     Args:
         derivation: The derivation.
-        state: The module state (None = low).
-        ocel_id: Id of the log.
+        nodes: What the nodes are.
 
     Returns:
         str: The column.
     """
-    config = state.configs.get(ocel_id) if state is not None else None
-    high = config is not None and derivation.has_high_level and (
-        effective_location_mode(config, state.settings.get(ocel_id)) == "high"
-    )
-    return derivation.hl if high else derivation.loc
+    return derivation.hl if nodes == "high_level_locations" and derivation.has_high_level else derivation.loc
 
 
 def _frames_for(key: str, ocel: OCEL, derivation: Derivation, nodes: str, location: str) -> LogFrames:
@@ -144,7 +143,7 @@ def _graph(key: str, ocel: OCEL, derivation: Derivation, request: DfgRequest, lo
         ocel: The log.
         derivation: The derivation.
         request: The request.
-        location: Column of ℓ for `nodes: "locations"`; None = loc^k.
+        location: Column of ℓ for a location DFG (`node_location`); None = loc^k.
 
     Returns:
         DirectlyFollowsGraph: The graph (the page applies the arc settings).
@@ -193,7 +192,7 @@ def get_directly_follows_graph(
     ocel_id: str, ocel: ApiOcel, derivation: CurrentDerivation, state: State, request: DfgRequest
 ) -> DirectlyFollowsGraph:
     """The directly-follows graph of the selected object types, projected on their selected activities and variant-filtered, with all arcs of the included traces (the page applies the arc settings)."""
-    return _graph(state.cache[ocel_id].key, ocel, derivation, request, node_location(derivation, state, ocel_id))
+    return _graph(state.cache[ocel_id].key, ocel, derivation, request, node_location(derivation, request.nodes))
 
 
 class DfgSaveRequest(BaseModel):

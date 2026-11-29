@@ -1,9 +1,9 @@
 // The page "Directly-follows graph": toolbar and graph on the left (height adjustable by dragging its bottom edge),
 // the sidebar "Discovery Settings" on the right, from the top of the toolbar to the bottom of the graph (width
 // adjustable by dragging its left edge; shown or hidden by the settings button of the toolbar).
-// The switch "Nodes" (Nina, 2026-11-29) shows either the activity graph or the location graph, whose nodes are the
-// location runs of the handling units (consecutive events at the same location, `dfg/location_runs.py`); each keeps
-// its own settings.
+// The switch "Nodes: Activities | Locations | High-level locations" (Nina, 2026-11-29) shows either the activity graph
+// or a location graph, whose nodes are the location runs of the handling units (consecutive events at the same
+// location, `dfg/location_runs.py`) at loc^k or hl^k; each keeps its own settings.
 // Documented in docs/pages/directly-follows-graph.md.
 import { Alert, Box, Group, Loader, SegmentedControl, Stack, Tooltip } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -19,6 +19,7 @@ import type { LaidOutArc } from "../lib/dfgLayout";
 import { ModulePage } from "../components/ModulePage";
 import { errorText } from "../lib/errors";
 import { usePageState } from "../lib/pageState";
+import { useGlobalSettings } from "../lib/settings";
 import { useObjectTypeColours } from "../lib/objectTypeColours";
 
 /** Default, smallest and largest width of the settings sidebar in pixels. */
@@ -143,13 +144,23 @@ export const deselectActivity = (state: DfgState, options: DfgActivityOption[], 
 
 /** Hover text of the switch "Nodes". */
 const NODES_INFO =
-  "Activities: one node per activity. Locations: one node per location (ℓ of the settings bar’s Locations: low or high); consecutive events of a handling unit at the same location form one node occurrence, ⊥ = unlocated. Only handling units have locations, so only their object types are shown; event categories do not apply. Each graph keeps its own settings.";
+  "Activities: one node per activity. Locations: one node per (low-level) location. High-level locations: one node per high-level location (only if high-level locations are configured). Consecutive events of a handling unit at the same location form one node occurrence, ⊥ = unlocated. Only handling units have locations, so only their object types are shown; event categories do not apply. The choice here is independent of the settings bar’s Locations switch. Each graph keeps its own settings.";
 
 /** The default state of the location graph: no event categories removed (runs are not events). */
 export const DEFAULT_LOCATION_STATE: DfgState = { ...DEFAULT_STATE, excludedCategories: [] };
 
 /** The request of the location DFG. */
-const toLocationRequest = (state: DfgState): DfgRequest => toRequest(state, "locations");
+/** Page state key prefix and file name of each kind of node (the activity graph keeps its old keys). */
+const NODE_KEYS: Record<DfgNodes, { state: string; sidebar: string; view: string; file?: string }> = {
+  activities: { state: "dfg.v6", sidebar: "dfg.sidebar", view: "dfg.view" },
+  locations: { state: "dfg.locations.v1", sidebar: "dfg.sidebar.locations", view: "dfg.view.locations", file: "location-dfg" },
+  high_level_locations: {
+    state: "dfg.high_level_locations.v1",
+    sidebar: "dfg.sidebar.high_level_locations",
+    view: "dfg.view.high_level_locations",
+    file: "high-level-location-dfg",
+  },
+};
 
 /** What a page built on `DfgWorkbench` passes: where its state is kept and how its graph is fetched. */
 export type WorkbenchProps<G extends DirectlyFollowsGraph> = {
@@ -324,9 +335,13 @@ export function DfgWorkbench<G extends DirectlyFollowsGraph>({
   );
 }
 
-/** The switch "Nodes: activities | locations" and the graph it selects (one content per kind, own settings each). */
+/** The switch "Nodes: activities | locations | high-level locations" and the graph it selects (one content per kind, own settings each). */
 const DfgPage = ({ ocelId }: { ocelId: string }) => {
-  const [nodes, setNodes] = usePageState<DfgNodes>(`dfg.nodes.${ocelId}`, "activities");
+  const [stored, setNodes] = usePageState<DfgNodes>(`dfg.nodes.${ocelId}`, "activities");
+  const { data: settings } = useGlobalSettings(ocelId);
+  const highAvailable = !!settings?.high_level_available;
+  // Without high-level locations hl^k is the identity: fall back to the low-level locations.
+  const nodes: DfgNodes = stored === "high_level_locations" && settings && !highAvailable ? "locations" : stored;
   const nodesSwitch = (
     <Tooltip label={NODES_INFO} multiline w={340} withinPortal>
       <SegmentedControl
@@ -337,25 +352,28 @@ const DfgPage = ({ ocelId }: { ocelId: string }) => {
         data={[
           { value: "activities", label: "Activities" },
           { value: "locations", label: "Locations" },
+          { value: "high_level_locations", label: "High-level locations", disabled: !highAvailable },
         ]}
       />
     </Tooltip>
   );
   const activities = nodes === "activities";
+  const keys = NODE_KEYS[nodes];
+  const makeRequest = useCallback((state: DfgState) => toRequest(state, nodes), [nodes]);
   return (
     <DfgWorkbench
       key={nodes}
       ocelId={ocelId}
-      stateKey={activities ? `dfg.v6.${ocelId}` : `dfg.locations.v1.${ocelId}`}
-      sidebarKey={activities ? `dfg.sidebar.${ocelId}` : `dfg.sidebar.locations.${ocelId}`}
-      viewKey={activities ? `dfg.view.${ocelId}` : `dfg.view.locations.${ocelId}`}
+      stateKey={`${keys.state}.${ocelId}`}
+      sidebarKey={`${keys.sidebar}.${ocelId}`}
+      viewKey={`${keys.view}.${ocelId}`}
       initial={activities ? DEFAULT_STATE : DEFAULT_LOCATION_STATE}
       queryKey={["locationBasedOcpm", "dfg", ocelId, nodes]}
       fetchGraph={(request, signal) => getDirectlyFollowsGraph(ocelId, request, undefined, undefined, signal)}
-      request={activities ? toRequest : toLocationRequest}
+      request={makeRequest}
       toolbarExtra={nodesSwitch}
       footer={(base, applied, pending) => <DfgSave ocelId={ocelId} base={base} applied={applied} pending={pending} nodes={nodes} />}
-      fileName={activities ? undefined : "location-dfg"}
+      fileName={keys.file}
     />
   );
 };

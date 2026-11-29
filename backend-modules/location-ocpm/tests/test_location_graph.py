@@ -118,9 +118,16 @@ def test_location_runs_dfg(applied, ocel, session, state):
     graph = dfg_routes.get_directly_follows_graph("log", ocel, derivation, state, request)
     assert {a.activity for a in graph.activities} <= {"A1", "A2", "B1", "T", "⊥"}
     assert {a.object_type for a in graph.object_types if a.selected} == {"coil", "slab"}
+    high_runs = location_runs(derivation.relations, dfg_routes.node_location(derivation, "high_level_locations"))
+    assert high_runs.filter(pl.col("hu") == "c1")["location"].to_list() == ["A", "B", "T", "A", "T"]
+    high_request = request.model_copy(update={"nodes": "high_level_locations"})
+    high = dfg_routes.get_directly_follows_graph("log", ocel, derivation, state, high_request)
+    assert {a.activity for a in high.activities} <= {"A", "B", "T", "⊥"}
+    # The settings bar's Locations switch does not change the location DFG (the page chooses ℓ).
     update_settings("log", SettingsUpdate(location_mode="high"), ocel, session, state)
     derivation = routes.current_derivation("log", ocel, session, state)
-    high = dfg_routes.get_directly_follows_graph("log", ocel, derivation, state, request)
-    assert {a.activity for a in high.activities} <= {"A", "B", "T", "⊥"}
+    low = dfg_routes.get_directly_follows_graph("log", ocel, derivation, state, request)
+    assert {a.activity for a in low.activities} <= {"A1", "A2", "B1", "T", "⊥"}
+    assert dfg_routes.node_location(derivation, "activities") == derivation.loc
     frames = location_frames(runs, derivation.relations.select(pl.col("hu").alias("object"), "object_type").unique())
     assert frames.categories is None and frames.events.height == runs.height

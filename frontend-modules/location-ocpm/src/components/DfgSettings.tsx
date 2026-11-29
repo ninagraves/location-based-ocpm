@@ -35,8 +35,8 @@ import { useScheme } from "./plots";
 export type ArcKey = { object_type: string; source: string | null; target: string | null };
 
 /** The page's settings. `objectTypes` null = the object types with handling units. */
-/** What the nodes of the graph are: activities, or the location runs of the handling units (Nina, 2026-11-29). */
-export type DfgNodes = "activities" | "locations";
+/** What the nodes of the graph are: activities, or the location runs of the handling units at loc^k or hl^k (Nina, 2026-11-29). */
+export type DfgNodes = "activities" | "locations" | "high_level_locations";
 
 export type DfgState = {
   objectTypes: string[] | null;

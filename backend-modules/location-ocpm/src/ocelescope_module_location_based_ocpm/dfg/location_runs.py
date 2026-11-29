@@ -2,7 +2,8 @@
 activities.
 
 Each handling unit's trace is cut into its *location runs*: maximal infixes of consecutive events after which the
-handling unit is at the same location (the location column ℓ of the page: loc^k, or hl^k with Locations: high).
+handling unit is at the same location (the location column ℓ chosen on the page: loc^k for "Locations", hl^k for
+"High-level locations").
 Each run becomes one node occurrence named after its location (⊥ for unlocated runs).
 These are exactly the maximal visits for ℓ with κ_max = 0 and the identity as high-level function, so no excursion is
 absorbed.
