@@ -1,13 +1,16 @@
 // The page "Directly-follows graph": toolbar and graph on the left (height adjustable by dragging its bottom edge),
 // the sidebar "Discovery Settings" on the right, from the top of the toolbar to the bottom of the graph (width
 // adjustable by dragging its left edge; shown or hidden by the settings button of the toolbar).
+// The switch "Nodes" (Nina, 2026-11-29) shows either the activity graph or the location graph, whose nodes are the
+// location runs of the handling units (consecutive events at the same location, `dfg/location_runs.py`); each keeps
+// its own settings.
 // Documented in docs/pages/directly-follows-graph.md.
-import { Alert, Box, Group, Loader, Stack } from "@mantine/core";
+import { Alert, Box, Group, Loader, SegmentedControl, Stack, Tooltip } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type DfgActivityOption, getDirectlyFollowsGraph } from "../api/locationBasedOcpm";
 import { DfgGraph } from "../components/DfgGraph";
-import { arcSettings, DEFAULT_STATE, DfgSettings, type DfgState, removeArc, toRequest } from "../components/DfgSettings";
+import { arcSettings, DEFAULT_STATE, type DfgNodes, DfgSettings, type DfgState, removeArc, toRequest } from "../components/DfgSettings";
 import { DfgSave } from "../components/DfgSave";
 import { DfgToolbar } from "../components/DfgToolbar";
 import { applyArcSettings, pendingSelection } from "../lib/dfgView";
@@ -138,9 +141,17 @@ export const deselectActivity = (state: DfgState, options: DfgActivityOption[], 
   return { ...state, activities };
 };
 
+/** Hover text of the switch "Nodes". */
+const NODES_INFO =
+  "Activities: one node per activity. Locations: one node per location (ℓ of the settings bar’s Locations: low or high); consecutive events of a handling unit at the same location form one node occurrence, ⊥ = unlocated. Only handling units have locations, so only their object types are shown; event categories do not apply. Each graph keeps its own settings.";
+
+/** The default state of the location graph: no event categories removed (runs are not events). */
+const DEFAULT_LOCATION_STATE: DfgState = { ...DEFAULT_STATE, excludedCategories: [] };
+
 /** Sidebar and graph of one log. */
-const DfgContent = ({ ocelId }: { ocelId: string }) => {
-  const [stored, setStored] = usePageState<DfgState>(`dfg.v6.${ocelId}`, DEFAULT_STATE);
+const DfgContent = ({ ocelId, nodes, nodesSwitch }: { ocelId: string; nodes: DfgNodes; nodesSwitch: React.ReactNode }) => {
+  const initial = nodes === "activities" ? DEFAULT_STATE : DEFAULT_LOCATION_STATE;
+  const [stored, setStored] = usePageState<DfgState>(nodes === "activities" ? `dfg.v6.${ocelId}` : `dfg.locations.v1.${ocelId}`, initial);
   // Settings saved by an older version may lack fields: fill them with the defaults.
   const state = useMemo(() => ({ ...DEFAULT_STATE, ...stored }), [stored]);
   const setState = useCallback(
@@ -181,7 +192,7 @@ const DfgContent = ({ ocelId }: { ocelId: string }) => {
   useEffect(() => {
     lastApplied.current = applied;
   }, [applied]);
-  const request = useMemo(() => toRequest(applied), [applied]);
+  const request = useMemo(() => toRequest(applied, nodes), [applied, nodes]);
   const { data: base, error, isFetching } = useQuery({
     queryKey: ["locationBasedOcpm", "dfg", ocelId, request],
     queryFn: ({ signal }) => getDirectlyFollowsGraph(ocelId, request, undefined, undefined, signal),
@@ -215,6 +226,7 @@ const DfgContent = ({ ocelId }: { ocelId: string }) => {
           onApplyNow={applyNow}
           sidebarHidden={sidebar.hidden}
           onToggleSidebar={() => setSidebar((s) => ({ ...s, hidden: !s.hidden }))}
+          nodesSwitch={nodesSwitch}
         />
         <Box style={{ opacity: isFetching ? 0.6 : 1 }}>
           <DfgGraph
@@ -229,7 +241,7 @@ const DfgContent = ({ ocelId }: { ocelId: string }) => {
             onRemoveArc={onRemoveArc}
             onDeselectActivity={onDeselectActivity}
             keepLayout={keepLayout}
-            stateKey={`dfg.view.${ocelId}`}
+            stateKey={nodes === "activities" ? `dfg.view.${ocelId}` : `dfg.view.locations.${ocelId}`}
           />
           <HeightHandle height={height} onChange={setHeight} />
         </Box>
@@ -246,8 +258,8 @@ const DfgContent = ({ ocelId }: { ocelId: string }) => {
                 colours={colours}
                 state={state}
                 setState={setState}
-                footer={base && <DfgSave ocelId={ocelId} base={base} applied={applied} pending={pending} />}
-                stateKey={`dfg.sidebar.${ocelId}`}
+                footer={base && <DfgSave ocelId={ocelId} base={base} applied={applied} pending={pending} nodes={nodes} />}
+                stateKey={nodes === "activities" ? `dfg.sidebar.${ocelId}` : `dfg.sidebar.locations.${ocelId}`}
               />
             </Box>
           </Box>
@@ -257,7 +269,27 @@ const DfgContent = ({ ocelId }: { ocelId: string }) => {
   );
 };
 
+/** The switch "Nodes: activities | locations" and the graph it selects (one content per kind, own settings each). */
+const DfgPage = ({ ocelId }: { ocelId: string }) => {
+  const [nodes, setNodes] = usePageState<DfgNodes>(`dfg.nodes.${ocelId}`, "activities");
+  const nodesSwitch = (
+    <Tooltip label={NODES_INFO} multiline w={340} withinPortal>
+      <SegmentedControl
+        size="xs"
+        aria-label="Nodes"
+        value={nodes}
+        onChange={(v) => setNodes(v as DfgNodes)}
+        data={[
+          { value: "activities", label: "Activities" },
+          { value: "locations", label: "Locations" },
+        ]}
+      />
+    </Tooltip>
+  );
+  return <DfgContent key={nodes} ocelId={ocelId} nodes={nodes} nodesSwitch={nodesSwitch} />;
+};
+
 /** The page. */
 export default function DirectlyFollowsGraphPage() {
-  return <ModulePage title="Directly-follows graph">{({ ocelId }) => <DfgContent ocelId={ocelId} />}</ModulePage>;
+  return <ModulePage title="Directly-follows graph">{({ ocelId }) => <DfgPage ocelId={ocelId} />}</ModulePage>;
 }

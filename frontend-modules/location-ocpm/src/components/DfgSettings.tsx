@@ -35,6 +35,9 @@ import { useScheme } from "./plots";
 export type ArcKey = { object_type: string; source: string | null; target: string | null };
 
 /** The page's settings. `objectTypes` null = the object types with handling units. */
+/** What the nodes of the graph are: activities, or the location runs of the handling units (Nina, 2026-11-29). */
+export type DfgNodes = "activities" | "locations";
+
 export type DfgState = {
   objectTypes: string[] | null;
   /** General variant threshold (percent) for every type without an own one; null = the default (80 %). */
@@ -90,7 +93,8 @@ export const DEFAULT_STATE: DfgState = {
  * count, arcs removed by hand, Stay connected) are applied in the browser (`arcSettings`, lib/dfgArcs.ts), so that
  * they react without a request (Nina, 2026-11-15).
  */
-export const toRequest = (state: DfgState): DfgRequest => ({
+export const toRequest = (state: DfgState, nodes: DfgNodes = "activities"): DfgRequest => ({
+  nodes,
   object_types: state.objectTypes,
   variant_threshold: state.variantThreshold,
   type_thresholds: Object.entries(state.own)

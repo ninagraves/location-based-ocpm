@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Literal
 
 import polars as pl
 from ocelescope import OCEL
@@ -47,6 +48,8 @@ DEFAULT_ARC_THRESHOLD = 50.0
 DEFAULT_VARIANT_THRESHOLD = 80.0
 #: Default of "Stay connected" (Nina, 2026-11-15).
 DEFAULT_STAY_CONNECTED = True
+#: What the nodes of the graph are: activities, or the location runs of the handling units (`location_runs.py`).
+NodeKind = Literal["activities", "locations"]
 
 
 class TypeSetting(BaseModel):
@@ -119,6 +122,9 @@ class DfgRequest(BaseModel):
         excluded_categories: Deselected event categories (`categories.CATEGORIES` keys); an event is removed from
             the traces first if all its categories are deselected. Default: Movements, Move to vehicle and Move to storage
             (`categories.DEFAULT_EXCLUDED`).
+        nodes: "activities" (default) or "locations": nodes are the location runs of the handling units
+            (`location_runs.py`; Nina, 2026-11-29); `activities` then selects locations, and the event categories
+            do not apply.
     """
 
     object_types: list[str] | None = None
@@ -130,6 +136,7 @@ class DfgRequest(BaseModel):
     stay_connected: bool = DEFAULT_STAY_CONNECTED
     removed_arcs: list[ArcKey] = Field(default_factory=list)
     excluded_categories: list[str] = Field(default_factory=lambda: list(DEFAULT_EXCLUDED))
+    nodes: NodeKind = "activities"
 
 
 class DfgObjectType(BaseModel):

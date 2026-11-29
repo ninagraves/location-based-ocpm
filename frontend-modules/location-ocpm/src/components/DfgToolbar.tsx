@@ -4,7 +4,7 @@
 // Documented in docs/pages/directly-follows-graph.md, section "Settings".
 import { ActionIcon, Button, Chip, Group, SegmentedControl, Slider, Switch, Text, Tooltip } from "@mantine/core";
 import { ArrowDownIcon, ArrowRightIcon, InfoIcon, MinusIcon, PlusIcon, RotateCcwIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { DfgEventCategory, DirectlyFollowsGraph } from "../api/locationBasedOcpm";
 import type { ArcLabel, Direction, PaperRatio } from "../lib/dfgLayout";
 import { num } from "../lib/format";
@@ -171,6 +171,7 @@ const DisplayArcs = ({
  * @param pending, onApplyNow Whether changed settings wait for the recalculation (2 s after the last change); applies
  *   them at once.
  * @param sidebarHidden, onToggleSidebar Whether the sidebar is hidden; shows or hides it.
+ * @param nodesSwitch The switch between the activity graph and the location graph (left).
  */
 export const DfgToolbar = ({
   graph,
@@ -180,6 +181,7 @@ export const DfgToolbar = ({
   onApplyNow,
   sidebarHidden,
   onToggleSidebar,
+  nodesSwitch,
 }: {
   graph: DirectlyFollowsGraph;
   state: DfgState;
@@ -188,13 +190,18 @@ export const DfgToolbar = ({
   onApplyNow: () => void;
   sidebarHidden: boolean;
   onToggleSidebar: () => void;
+  /** The switch "Nodes: activities | locations", left of the event categories. */
+  nodesSwitch?: ReactNode;
 }) => (
   <Group justify="space-between" gap={8} wrap="wrap">
-    <CategoryChips
-      categories={graph.event_categories ?? []}
-      excluded={state.excludedCategories}
-      onChange={(excludedCategories) => setState((s) => ({ ...s, excludedCategories }))}
-    />
+    <Group gap={8} wrap="wrap">
+      {nodesSwitch}
+      <CategoryChips
+        categories={graph.event_categories ?? []}
+        excluded={state.excludedCategories}
+        onChange={(excludedCategories) => setState((s) => ({ ...s, excludedCategories }))}
+      />
+    </Group>
     <Group gap={8} wrap="wrap">
       <Tooltip label={INFO.arcLabel} multiline w={260} withinPortal>
         <SegmentedControl
