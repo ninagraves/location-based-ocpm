@@ -104,7 +104,7 @@ def test_location_profile_data(applied):
     assert lengths["hu"].to_list() == ["c1", "c2", "s1"] and lengths["n_visits_here"].to_list() == [1, 1, 1]
     durations = dict((i, f) for i, _, _, f in charts)["durations"]
     menu = durations.layout.updatemenus[0]
-    assert [b.label for b in menu.buttons] == ["nothing", "object type", "excursions", "vehicle-only", "processing"]
+    assert [b.label.removeprefix("colour by: ") for b in menu.buttons] == ["nothing", "object type", "excursions", "vehicle-only", "processing"]
     assert sum(durations.data[i].visible for i in range(len(durations.data))) == 1  # only "nothing" visible at first
 
 
@@ -187,3 +187,15 @@ def test_example_traces(applied, ocel, state):
     assert visits.handling_units == ["c1"]
     hovers = " ".join(str(tr.get("hovertext") or tr.get("customdata") or "") for tr in visits.figure["data"])
     assert "e7" in hovers and "e13" not in hovers  # the excursion is in the visit trace, the later visit to T not
+
+
+def test_visit_overview(applied, state):
+    from ocelescope_module_location_based_ocpm import visit_routes
+
+    derivation, _ = applied
+    overview = visit_routes.get_visit_overview("log", derivation, state)
+    rows = {r.location: r for r in overview.locations}
+    assert rows["A"].visits == 3 and rows["⊥"].visits == 1
+    assert overview.key_numbers.n_visits == sum(r.visits for r in overview.locations)
+    assert overview.key_numbers.n_unlocated == 1 and overview.key_numbers.n_maximal >= overview.key_numbers.n_visits - 1
+    assert [ch.id for ch in overview.charts] == ["locations", "durations", "events", "per_hu", "maximal"]

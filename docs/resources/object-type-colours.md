@@ -45,7 +45,7 @@ Page filters do not change the colours (the order is log-wide). No settings.
 ## How to change it
 - Other colours for the handling-unit types: `SIGNATURE` in `lib/palette.ts`.
 - Other order (e.g. by events instead of objects): `object_type_order` (backend); every page follows.
-- Other types opaque on the directly-follows graph too: `useObjectTypeColours(ocelId, true)` in `routes/DirectlyFollowsGraph.tsx` → `false`.
+- Other types opaque on the directly-follows graph too: `useObjectTypeColours(ocelId, true)` in `components/DfgWorkbench.tsx` → `false`.
 - A new chart that colours object types: call `useObjectTypeColours(ocelId)` (or take `colours` from its page) and look types up in `colours`; never rank object types per chart.
 
 ## Alternatives

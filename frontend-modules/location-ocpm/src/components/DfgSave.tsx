@@ -58,7 +58,7 @@ export const DfgSave = ({
   applied: DfgState;
   pending: boolean;
   /** Nodes of the graph; the log can only be saved from the activity graph. */
-  nodes?: DfgNodes;
+  nodes?: Exclude<DfgNodes, "visits">;
 }) => {
   // Kept with the page (per log), like the rest of the sidebar.
   const [kind, setKind] = usePageState<SaveKind>(`dfg.save.kind.${ocelId}`, "model");

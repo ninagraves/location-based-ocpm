@@ -12,6 +12,7 @@ import {
   Group,
   NumberInput,
   ScrollArea,
+  Select,
   Slider,
   Stack,
   Switch,
@@ -26,6 +27,14 @@ import { activitiesOf, activityMatches, chipCount, matchingCategories, matchingO
 import { type ArcSettings, type BaseArc, neededArcThresholds } from "../lib/dfgArcs";
 import type { ArcLabel, Direction, PaperRatio } from "../lib/dfgLayout";
 import { num } from "../lib/format";
+import {
+  availableStats,
+  COLOUR_STATS,
+  type ColourBy,
+  DEFAULT_NODE_TEXTS,
+  defaultColourBy,
+  type NodeTexts,
+} from "../lib/nodeDecoration";
 import { useKeptScrollOf } from "../lib/keptView";
 import { usePageState } from "../lib/pageState";
 import { UI } from "../lib/palette";
@@ -36,7 +45,7 @@ export type ArcKey = { object_type: string; source: string | null; target: strin
 
 /** The page's settings. `objectTypes` null = the object types with handling units. */
 /** What the nodes of the graph are: activities, or the location runs of the handling units at loc^k or hl^k (Nina, 2026-11-29). */
-export type DfgNodes = "activities" | "locations" | "high_level_locations";
+export type DfgNodes = "activities" | "locations" | "high_level_locations" | "visits";
 
 export type DfgState = {
   objectTypes: string[] | null;
@@ -69,6 +78,10 @@ export type DfgState = {
   compact: boolean;
   /** Aim the layout at the ratio of a portrait or landscape sheet of paper (Nina, 2026-11-23); "off": no aim. */
   paper: PaperRatio;
+  /** Location nodes (Nina, 2026-11-29): which medians and badges they show, and the statistic they are coloured by
+   * ("auto": `defaultColourBy`). Missing in older stored states (= the defaults). */
+  nodeTexts?: NodeTexts;
+  colourBy?: ColourBy;
 };
 
 /**
@@ -99,7 +112,7 @@ export const DEFAULT_STATE: DfgState = {
  * count, arcs removed by hand, Stay connected) are applied in the browser (`arcSettings`, lib/dfgArcs.ts), so that
  * they react without a request (Nina, 2026-11-15).
  */
-export const toRequest = (state: DfgState, nodes: DfgNodes = "activities"): DfgRequest => ({
+export const toRequest = (state: DfgState, nodes: Exclude<DfgNodes, "visits"> = "activities"): DfgRequest => ({
   nodes,
   object_types: state.objectTypes,
   variant_threshold: state.variantThreshold,
@@ -492,6 +505,9 @@ const TypeRow = ({
  */
 const CATEGORY_BADGE: Record<string, { letter: string; long: string }> = {
   to_vehicle: { letter: "V", long: "movements to a vehicle" },
+  // Location graphs (Nina, 2026-11-29): occurrences of a location (runs or visits) whose relations there are all on
+  // vehicles; P and T count the occurrences with a processing operation or a transformation.
+  vehicle_only: { letter: "V", long: "vehicle-only occurrences (all relations there on vehicles)" },
   to_storage: { letter: "W", long: "movements to a storage unit" },
   other_movement: { letter: "M", long: "other movements" },
   processing: { letter: "P", long: "processing operations" },
@@ -751,6 +767,60 @@ const arcText = (a: ArcKey) => `${a.object_type}: ${a.source ?? "▶"} → ${a.t
  * @param colours Colour per object type.
  * @param state The settings; `setState` changes them (every change keeps the other settings).
  */
+/** Hover texts of the node settings. */
+const NODE_INFO = {
+  texts:
+    "Shown in every location node below its frequency (x̃ = median over all its occurrences in the log, independent of the selection): the duration (first to last event of a run; entry to exit of a visit), the events, and the internal / external shifts of a visit (“1/0 sh”). Badges: V vehicle-only, P processing, T transforming (as in the list below).",
+  colour:
+    "Fills the nodes heatmap-style by one statistic of their occurrences. Medians by their rank among the shown nodes (lightest: smallest, darkest: largest); shares by value (white 0 %, full colour 100 %). Default: the share of relations outside the location where there is one (visits with excursions), else the median duration.",
+};
+
+/** The section "Nodes" of location graphs: the texts in the nodes and the heatmap colouring (Nina, 2026-11-29). */
+const NodeSettings = ({
+  graph,
+  state,
+  setState,
+}: {
+  graph: DirectlyFollowsGraph;
+  state: DfgState;
+  setState: (update: (s: DfgState) => DfgState) => void;
+}) => {
+  const texts = state.nodeTexts ?? DEFAULT_NODE_TEXTS;
+  const stats = availableStats(graph);
+  const setText = (key: keyof NodeTexts, value: boolean) =>
+    setState((s) => ({ ...s, nodeTexts: { ...(s.nodeTexts ?? DEFAULT_NODE_TEXTS), [key]: value } }));
+  const has = (k: string) => stats.some((x) => x === k);
+  const auto = defaultColourBy(graph);
+  return (
+    <>
+      <Divider label="Nodes" labelPosition="left" />
+      <Heading info={NODE_INFO.texts}>Show in the nodes</Heading>
+      <Group gap={8}>
+        {has("median_duration") && <Checkbox size="xs" label="duration" checked={texts.duration} onChange={(e) => setText("duration", e.currentTarget.checked)} />}
+        {has("median_events") && <Checkbox size="xs" label="events" checked={texts.events} onChange={(e) => setText("events", e.currentTarget.checked)} />}
+        {has("median_internal_shifts") && <Checkbox size="xs" label="shifts" checked={texts.shifts} onChange={(e) => setText("shifts", e.currentTarget.checked)} />}
+        <Checkbox size="xs" label="badges" checked={texts.badges} onChange={(e) => setText("badges", e.currentTarget.checked)} />
+      </Group>
+      <Group justify="space-between" gap={4} wrap="nowrap">
+        <Heading info={NODE_INFO.colour}>Colour by</Heading>
+        <Select
+          size="xs"
+          w={190}
+          allowDeselect={false}
+          value={state.colourBy ?? "auto"}
+          onChange={(v) => setState((s) => ({ ...s, colourBy: (v ?? "auto") as ColourBy }))}
+          data={[
+            { value: "auto", label: `Default (${auto === "none" ? "none" : COLOUR_STATS[auto].label.toLowerCase()})` },
+            { value: "none", label: "None" },
+            ...stats.map((k) => ({ value: k, label: COLOUR_STATS[k].label })),
+          ]}
+          comboboxProps={{ withinPortal: true }}
+        />
+      </Group>
+    </>
+  );
+};
+
 export const DfgSettings = ({
   graph,
   baseArcs,
@@ -957,6 +1027,8 @@ export const DfgSettings = ({
             })}
           </Stack>
         )}
+
+        {(graph.node_stats ?? []).length > 0 && <NodeSettings graph={graph} state={state} setState={setState} />}
 
         <Divider label="Object types" labelPosition="left" />
         <Group justify="space-between" gap={4} wrap="nowrap">

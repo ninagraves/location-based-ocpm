@@ -196,11 +196,12 @@ export const DfgToolbar = ({
   <Group justify="space-between" gap={8} wrap="wrap">
     <Group gap={8} wrap="wrap">
       {nodesSwitch}
-      <CategoryChips
+      {/* Location graphs have no events, so no event categories (all chips would be empty). */}
+      {(graph.event_categories ?? []).some((c) => c.events > 0) && <CategoryChips
         categories={graph.event_categories ?? []}
         excluded={state.excludedCategories}
         onChange={(excludedCategories) => setState((s) => withCategories(s, excludedCategories, graph.activity_options ?? []))}
-      />
+      />}
     </Group>
     <Group gap={8} wrap="wrap">
       <Tooltip label={INFO.arcLabel} multiline w={260} withinPortal>

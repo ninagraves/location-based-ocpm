@@ -36,7 +36,7 @@ Step by step, with the functions involved:
 5. Choose "Level 1: + forward fill" (`updated` sets `level=1`, `effective_config` passes it to the derivation). Agreed located events: 12 of 17 instead of 15; c1's e3 and e4 become unlocated; the bar shows Level 1 on every page.
 
 ## Visits (Nina, 2026-11-29, [[Getting Visits]])
-The second row sets how V_max and V_map are determined for the pages that show visits (Instances: visit columns, unfolded visits, visit traces; the page "Location graph"; later the Location Overview).
+The second row sets how V_max and V_map are determined for the pages that show visits (Instances: visit columns, unfolded visits, visit traces; the page "Visits"; the DFG page with Nodes "Visits" and the panels of a selected location).
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -44,7 +44,7 @@ The second row sets how V_max and V_map are determined for the pages that show v
 | High-level function (ℓ = low only) | provided, identity | provided if high-level locations are configured, else identity | the $h\ell$ of the visits: $agg$, or every location its own high-level location |
 | κ_max | integer ≥ 0, plus events / timestamps | 2, events | largest excursion a visit may absorb, counted in events or in distinct timestamps |
 | Δ_max | off, or a number with s / min / h / d | off | optional bound on the duration of an excursion, on top of κ_max |
-| Strategy | S1 to S5, λ for S5 | S5, λ = 0.75 | how overlapping maximal visits are resolved into V_map (`visit_mapping/strategies.py`) |
+| Strategy | S1 to S5; for S4 a base strategy (S1, S2, S3 or S5); λ for S5 | S1 (Nina, 2026-11-29: fast; before S5), base S1, λ = 0.75 | how overlapping maximal visits are resolved into V_map (`visit_mapping/strategies.py`). S4 "no vehicle absorption" (Nina, 2026-11-29): a vehicle-only visit (all its own relations on vehicles) never absorbs anything; every other choice is the base strategy's (`no_vehicle_absorption(base)`, `docs/resources/visit-mapping.md`) |
 
 **Background computation (`visit_jobs.py`).**
 - Whenever a derivation becomes current (`_cache_derivation`) and after every change in the bar (`update_settings`), `visit_jobs.schedule` starts the visits in a thread pool (2 workers) and returns at once: the pages that do not need visits never wait.
@@ -60,7 +60,7 @@ The settings are not filters. The overview filter bar keeps its values when a se
 
 ## Code
 - Backend `backend-modules/location-ocpm/src/ocelescope_module_location_based_ocpm/`:
-  - `global_settings.py`: `LocationMode`; visit types `VisitHighLevel`, `StrategyKey`, `DurationUnit`, `ExcursionDuration(enabled, value, unit).limit()`, `VisitSettings`, `visit_settings(config, settings)` (the visit settings in effect, "identity" without agg); `GlobalSettings(level, include_transformations, location_mode, visit_high_level, kappa, count_timestamps, max_excursion, strategy, lam)` (stored per log); `SettingsState(configured, level, include_transformations, location_mode, high_level_available)` (what the bar shows); `SettingsUpdate(level, include_transformations, location_mode)` (a change, fields left out stay); `effective_location_mode(config, settings)` ("low" without high-level locations); `effective_config(config, settings)` (applies level and processing choice); `updated(settings, update)` (the settings after a change); `settings_state(config, settings)`.
+  - `global_settings.py`: `LocationMode`; visit types `VisitHighLevel`, `StrategyKey`, `DurationUnit`, `ExcursionDuration(enabled, value, unit).limit()`, `VisitSettings`, `visit_settings(config, settings)` (the visit settings in effect, "identity" without agg); `GlobalSettings(level, include_transformations, location_mode, visit_high_level, kappa, count_timestamps, max_excursion, strategy, base_strategy, lam)` (stored per log); `SettingsState(configured, level, include_transformations, location_mode, high_level_available)` (what the bar shows); `SettingsUpdate(level, include_transformations, location_mode)` (a change, fields left out stay); `effective_location_mode(config, settings)` ("low" without high-level locations); `effective_config(config, settings)` (applies level and processing choice); `updated(settings, update)` (the settings after a change); `settings_state(config, settings)`.
   - `settings_routes.py`: `GET /{ocel_id}/settings` (`getSettings`, `get_settings`), `PUT /{ocel_id}/settings` (`updateSettings`, `update_settings` → `SettingsResult(applied, settings, errors, notices)`; 409 without configuration, 422 for high without high-level locations). It derives right away (or recalls a cached derivation), so errors show at the bar and pages open without waiting.
   - `state.py`: `ModuleState.settings` (per log), `ModuleState.recent`, `remember`, `recall`, `RECENT_PER_LOG`, `ModuleState.visit_jobs` (`VisitJob`).
   - `visit_jobs.py`, `visit_routes.py`: the visits (section "Visits").
@@ -73,7 +73,7 @@ The settings are not filters. The overview filter bar keeps its values when a se
 - **A new setting that is an input of the derivation** (like the level): a field in `GlobalSettings`, `SettingsState` and `SettingsUpdate`, apply it in `effective_config`, read it in `settings_state`; `pnpm run build:modules`; a control in `SettingsBar`; a test in `test_global_settings.py`. The cache key covers the whole effective configuration.
 - **A new setting that only changes how pages compute or show things** (like Locations): a field in `GlobalSettings`, `SettingsState` and `SettingsUpdate`; set it in `update_settings`; either apply it in `effective_config` (if it can be expressed as a configuration change) or read `state.settings[ocel_id]` in the routes that need it (as `get_page_filter` does). If it changes the derivation, include it in the cache key (`fingerprint` is computed over the effective configuration).
 - Other default for Locations: `GlobalSettings.location_mode`.
-- Other visit defaults: `DEFAULT_KAPPA`, `DEFAULT_STRATEGY`, `DEFAULT_LAMBDA` in `global_settings.py`. A new visit setting: a field in `VisitSettings`, `GlobalSettings`, `SettingsUpdate`, `visit_settings`, used in `visit_jobs.compute_visits`; the visit key covers all of `VisitSettings`.
+- Other visit defaults: `DEFAULT_KAPPA`, `DEFAULT_STRATEGY`, `DEFAULT_BASE_STRATEGY`, `DEFAULT_LAMBDA` in `global_settings.py`. A new visit setting: a field in `VisitSettings`, `GlobalSettings`, `SettingsUpdate`, `visit_settings`, used in `visit_jobs.compute_visits`; the visit key covers all of `VisitSettings`.
 - More visit results kept per log: `RECENT_PER_LOG`; more parallel jobs: `visit_jobs.EXECUTOR`.
 - More derivations kept per log (instant switching between more combinations): `RECENT_PER_LOG` in `state.py` (each one holds all level columns of the log).
 

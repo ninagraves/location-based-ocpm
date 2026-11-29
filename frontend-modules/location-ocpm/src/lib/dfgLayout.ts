@@ -140,9 +140,24 @@ export type ActivityNodeData = {
   logEvents: number;
   /** Object types involved in the counted events: selected ones (drawn as arcs) and the others (circles). */
   involved: { objectType: string; events: number; objects: number; selected: boolean }[];
+  /** Location nodes (Nina, 2026-11-29, `lib/nodeDecoration.ts`): the line of medians below the frequency, the kind
+   * badges after the frequency and the hover lines of the statistics. */
+  stat?: string | null;
+  badges?: string[];
+  statHover?: string[];
+  /** Heatmap fill and whether its text is white (set when drawing, not by the layout). */
+  fill?: string;
+  dark?: boolean;
   width: number;
   height: number;
 };
+
+/** What a page adds to the nodes (`lib/nodeDecoration.ts`). */
+export type NodeDecoration = (activity: string) => { stat: string | null; badges: string[]; hover: string[] };
+
+/** Width of a kind badge in a node (letter in 9 px plus padding) and the gap before it. */
+export const BADGE = { font: 9, pad: 2, gap: 1 } as const;
+export const badgeWidth = (letter: string) => textWidth(letter, BADGE.font) + 2 * BADGE.pad;
 
 /** A start or end node of an object type. */
 export type TerminalNodeData = { kind: "start" | "end"; objectType: string; width: number; height: number };
@@ -174,13 +189,16 @@ let generations = 0;
  * Size of an activity node: wrapped name, then one row with the frequency and a circle per unselected type
  * (in the same row, so the node stays flat; Nina, 2026-11-14).
  */
-const activitySize = (lines: string[], nameWeight: number, events: number, circles: number) => {
+const activitySize = (lines: string[], nameWeight: number, events: number, circles: number, stat: string | null = null, badges: string[] = []) => {
   const nameWidth = Math.max(...lines.map((l) => textWidth(l, SIZES.nameFont, nameWeight)));
   const frequencyWidth = textWidth(events.toLocaleString("en-GB"), SIZES.frequencyFont);
   const circlesWidth = circles ? SIZES.circleGap * 2 + circles * SIZES.circle + (circles - 1) * SIZES.circleGap : 0;
+  const badgesWidth = badges.reduce((w, b) => w + BADGE.gap + badgeWidth(b), badges.length ? SIZES.circleGap : 0);
+  const statWidth = stat ? textWidth(stat, SIZES.frequencyFont) : 0;
   // + 4: the node's border (1 px each side) and rounding.
-  const width = Math.ceil(Math.max(nameWidth, frequencyWidth + circlesWidth, 24) + 2 * SIZES.padX + 4);
-  const height = Math.ceil(2 * SIZES.padY + 3 + lines.length * SIZES.nameLine + Math.max(SIZES.frequencyFont + 3, SIZES.circle));
+  const width = Math.ceil(Math.max(nameWidth, frequencyWidth + badgesWidth + circlesWidth, statWidth, 24) + 2 * SIZES.padX + 4);
+  const statHeight = stat ? SIZES.frequencyFont + 3 : 0;
+  const height = Math.ceil(2 * SIZES.padY + 3 + lines.length * SIZES.nameLine + Math.max(SIZES.frequencyFont + 3, SIZES.circle) + statHeight);
   return { width, height };
 };
 
@@ -251,6 +269,7 @@ export const layoutGraph = async (
   arcLabel: ArcLabel,
   compact = false,
   paper: PaperRatio = "off",
+  decorate?: NodeDecoration,
 ): Promise<Layout> => {
   const selected = new Set(graph.object_types.filter((t) => t.selected).map((t) => t.object_type));
   const data = new Map<string, ActivityNodeData | TerminalNodeData>();
@@ -265,7 +284,20 @@ export const layoutGraph = async (
       selected: selected.has(t.object_type),
     }));
     const circles = involved.filter((t) => !t.selected).length;
-    data.set(activityId(a.activity), { kind: "activity", activity: a.activity, lines, nameWeight, events: a.events, logEvents: a.log_events, involved, ...activitySize(lines, nameWeight, a.events, circles) });
+    const extra = decorate?.(a.activity);
+    data.set(activityId(a.activity), {
+      kind: "activity",
+      activity: a.activity,
+      lines,
+      nameWeight,
+      events: a.events,
+      logEvents: a.log_events,
+      involved,
+      stat: extra?.stat ?? null,
+      badges: extra?.badges ?? [],
+      statHover: extra?.hover ?? [],
+      ...activitySize(lines, nameWeight, a.events, circles, extra?.stat ?? null, extra?.badges ?? []),
+    });
   }
   const terminal = (kind: "start" | "end", objectType: string) => {
     const id = kind === "start" ? startId(objectType) : endId(objectType);

@@ -3,6 +3,7 @@
 - `GET /{ocel_id}/visits/status`: state of the background computation (settings bar, pages that show visits).
 - `GET /{ocel_id}/instances/visits`: the visits of one handling unit, for its unfolded row of the HU profile.
 - `POST /{ocel_id}/instances/visit-traces`: the visit traces of the selected handling units (Plotly figure).
+- `GET /{ocel_id}/visits/overview`: key numbers, locations and charts of the page "Visits" (`visit_overview.py`).
 
 The routes that need the visits wait for the background computation if it is still running; only that request
 waits. Documented in `docs/pages/settings-bar.md` (section "Visits") and `docs/pages/instances.md` (section "Visits").
@@ -23,6 +24,7 @@ from ocelescope_module_location_based_ocpm.instances.visit_profile import (
     hu_visits,
     visit_trace_figure,
 )
+from ocelescope_module_location_based_ocpm import visit_overview
 from ocelescope_module_location_based_ocpm.visit_jobs import VisitResults, VisitStatus
 from ocelescope_module_location_based_ocpm.visits.trace_figure import Axis
 
@@ -180,3 +182,74 @@ def get_visit_traces(
         request.show_resolved,
     )
     return VisitTracesResponse(figure=json.loads(figure.to_json()), notes=notes)
+
+
+class VisitKeyNumbers(BaseModel):
+    """Key numbers of the visits (`visit_overview.key_numbers`); durations in seconds."""
+
+    n_maximal: int
+    n_visits: int
+    n_handling_units: int
+    visits_per_hu: float | None = None
+    n_interrupted: int
+    n_excursions: int
+    n_internal_shifts: int
+    n_external_shifts: int
+    n_unlocated: int
+    n_vehicle_only: int
+    n_locations: int
+    native_share: float | None = None
+    median_duration: float | None = None
+    mean_duration: float | None = None
+    n_resolved_handling_units: int
+    seconds: float
+
+
+class VisitLocationRow(BaseModel):
+    """A location of V_map (`visit_overview.location_table`); durations in seconds."""
+
+    location: str
+    visits: int
+    handling_units: int
+    median_duration: float | None = None
+    mean_duration: float | None = None
+    median_events: float | None = None
+    interrupted_share: float | None = None
+    excursions: int
+    internal_shifts: int
+    external_shifts: int
+    vehicle_only_share: float | None = None
+    processing_share: float | None = None
+    maximal_visits: int
+
+
+class OverviewChart(BaseModel):
+    """A chart of the page "Visits": id, title, description and the Plotly figure (`data`, `layout`)."""
+
+    id: str
+    title: str
+    description: str
+    figure: dict
+
+
+class VisitOverview(BaseModel):
+    """The page "Visits": key numbers, one row per location, charts."""
+
+    key_numbers: VisitKeyNumbers
+    locations: list[VisitLocationRow]
+    charts: list[OverviewChart]
+
+
+@router.get("/{ocel_id}/visits/overview", operation_id="getVisitOverview")
+def get_visit_overview(ocel_id: str, derivation: CurrentDerivation, state: State) -> VisitOverview:
+    """Key numbers, locations and charts of the visits of the settings bar (waits for them)."""
+    del derivation
+    results = visits_or_error(state, ocel_id)
+    return VisitOverview(
+        key_numbers=VisitKeyNumbers(**visit_overview.key_numbers(results)),
+        locations=[VisitLocationRow(**row) for row in visit_overview.location_table(results).iter_rows(named=True)],
+        charts=[
+            OverviewChart(id=i, title=t, description=d, figure=json.loads(f.to_json()))
+            for i, t, d, f in visit_overview.overview_charts(results)
+        ],
+    )

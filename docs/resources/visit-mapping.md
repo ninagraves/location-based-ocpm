@@ -41,7 +41,7 @@ A rule gets a `SweepStep`: trace, current visit $m(i)$, entry $i$, start and end
 | S1 | earlier wins | absorb always (`earlier_wins`) |
 | S2 | absorb never | split always (`absorb_never`): the uninterrupted runs, $\mathcal{V}_{max}$ at κ = 0 |
 | S3 | vehicle-only | absorb iff all relations of $\xi$ are on vehicles (`vehicle_only`) |
-| S4 | later wins | split iff an inner visit overlaps the current one and reaches beyond its end (`later_wins`) |
+| S4 | no vehicle absorption (Nina, 2026-11-29) | a vehicle-only current visit (all its own relations on vehicles, `Trace.vehicle_only`) never absorbs (split); otherwise the rule of the base strategy (`no_vehicle_absorption(base)`, default base S1; with base S5 the DP allows a vehicle-only visit only its shortest end, `GlobalStrategy.vehicle_visits_never_absorb`). The former S4 "later wins" stays a rule (`sweep.later_wins`), used by the archive |
 | S5 | cost-optimal | weighted: n_visits + λ · n_nonconforming (`cost_optimal(lam=0.5)`) |
 
 **Global strategies** (`optimal.py`): among all segmentations, the best one by criteria that are sums over the visits, so a dynamic programme over the positions finds it: $g(i) = \text{best}_{q}\,(c([i, q]) \oplus g(q + 1))$ over valid segments $[i, q]$ (inside $m(i)$, ending at its $hl$, neighbours not at its $hl$).
@@ -80,7 +80,7 @@ Decisions taken in the implementation:
 
 Extended running example (`data/mapping_example/`, κ = 3, $V = \{T\}$, $W = \{B1\}$, $P = \{e1, e3, e4, e15, e22, e26, e35\}$):
 - Nina's targets: b1 (A e3–e11) (T e13–e14); b2 (A e3–e11) (B e12–e15); b4 (B e15–e21); s2 (A e22–e26); b6 (A e26–e30); b7 (A e26–e33) (B e34) or (A e26) (B e31–e34); b8 (A e35–e37) (T e38) (B e39–e41).
-- S1 (= S5 with λ = 0.5) misses only b8: (A e35–e40) (B e41); S4 misses b1 ((A e3–e5) (B e7) (T e8–e14)) and b8 ((A e35) (B e36–e41)); S3 hits only b2; S2 none.
+- S1 (= S5 with λ = 0.5) misses only b8: (A e35–e40) (B e41); the former S4 "later wins" (now `later_wins`) misses b1 ((A e3–e5) (B e7) (T e8–e14)) and b8 ((A e35) (B e36–e41)); S3 hits only b2; S2 none.
 - S5 with λ ∈ [1.1, 1.4] misses only b6 ((A e26) (T e27–e29) (A e30)), with λ ≤ 1 only b8.
 
 ## 4. Filtering

@@ -211,26 +211,32 @@ def _first_times_without(
     """The first time of a variant without the objects that have a candidate: per (object type, candidate, variant)
     of `pairs`, the earliest first time of the variant's objects that do not have the candidate.
 
-    Walks along each variant's objects by first time; usually the first or second object already lacks the
-    candidate, so only a few rounds run (each with one row per pair still open).
+    The variant's objects are numbered k = 0, 1, ... by first time. The objects with the candidate have the numbers
+    k_0 < k_1 < ...; the first object without it has the smallest number not among them, which is the number of
+    i with k_i = i (all k_i = i form a prefix, since the k_i are distinct and increasing). Example: the objects 0, 1
+    and 3 have the candidate, so object 2 is the first without it. Pairs whose objects all have the candidate get no
+    row. (Vectorised on 2026-11-29: the former walk along k took a round per object and 9 s on the steel log.)
     """
     ordered = variants.sort(c.OBJECT_TYPE, d.VARIANT, FIRST_TIME, d.OBJECT).with_columns(
         pl.int_range(pl.len()).over(c.OBJECT_TYPE, d.VARIANT).alias("_k")
     )
-    found, open_pairs, k = [], pairs.select(c.OBJECT_TYPE, CANDIDATE, d.VARIANT), 0
-    while not open_pairs.is_empty():
-        at_k = open_pairs.join(
-            ordered.filter(pl.col("_k") == k).select(c.OBJECT_TYPE, d.VARIANT, d.OBJECT, FIRST_TIME),
-            on=[c.OBJECT_TYPE, d.VARIANT],
+    keys = [c.OBJECT_TYPE, CANDIDATE, d.VARIANT]
+    first_free = (
+        candidates.join(ordered.select(d.OBJECT, c.OBJECT_TYPE, d.VARIANT, "_k"), on=[d.OBJECT, c.OBJECT_TYPE])
+        .join(pairs.select(keys), on=keys, how="semi")
+        .group_by(keys)
+        .agg((pl.col("_k").sort() == pl.int_range(pl.len())).sum().alias("_free"))
+    )
+    return (
+        pairs.select(keys)
+        .join(first_free, on=keys, how="left")
+        .with_columns(pl.col("_free").fill_null(0))
+        .join(
+            ordered.select(c.OBJECT_TYPE, d.VARIANT, pl.col("_k").alias("_free"), pl.col(FIRST_TIME).alias("_new_time")),
+            on=[c.OBJECT_TYPE, d.VARIANT, "_free"],
         )
-        if at_k.is_empty():  # cannot happen for pairs with objects left; stops the loop in any case
-            break
-        lacking = at_k.join(candidates, on=[d.OBJECT, c.OBJECT_TYPE, CANDIDATE], how="anti")
-        found.append(lacking.select(c.OBJECT_TYPE, CANDIDATE, d.VARIANT, pl.col(FIRST_TIME).alias("_new_time")))
-        open_pairs = open_pairs.join(lacking, on=[c.OBJECT_TYPE, CANDIDATE, d.VARIANT], how="anti")
-        k += 1
-    schema = {c.OBJECT_TYPE: pl.String, CANDIDATE: pl.String, d.VARIANT: pl.String, "_new_time": variants.schema[FIRST_TIME]}
-    return pl.concat(found) if found else pl.DataFrame(schema=schema)
+        .select(*keys, "_new_time")
+    )
 
 
 def added_activity_thresholds(

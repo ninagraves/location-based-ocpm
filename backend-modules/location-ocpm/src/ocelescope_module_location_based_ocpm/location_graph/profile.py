@@ -391,6 +391,11 @@ def _ranked_values(frame: pl.DataFrame, column: str) -> list[str]:
     return [str(x) for x in counts[column].to_list()]
 
 
+def colour_menu(buttons: list[dict]) -> dict:
+    """The "colour by" dropdown of a chart, at its top left (the top right holds Plotly's download buttons)."""
+    return dict(buttons=buttons, x=0, xanchor="left", y=1.02, yanchor="bottom", showactive=True, pad=dict(l=0, t=0), font=dict(size=11))
+
+
 def coloured_figure(
     frame: pl.DataFrame,
     x: str,
@@ -435,24 +440,25 @@ def coloured_figure(
         total = sum(groups)
         for (label, _), size in zip(options.items(), groups):
             visible = [start <= i < start + size for i in range(total)]
-            buttons.append(dict(label=label, method="restyle", args=[{"visible": visible}]))
+            buttons.append(dict(label=f"colour by: {label}", method="restyle", args=[{"visible": visible}]))
             start += size
-        fig.update_layout(
-            updatemenus=[dict(buttons=buttons, x=1, xanchor="right", y=1.18, yanchor="top", showactive=True, pad=dict(r=2, t=2))],
-            annotations=[dict(text="colour by", x=1, xref="paper", xanchor="right", xshift=-120, y=1.15, yref="paper", yanchor="top", showarrow=False, font=dict(size=11))],
-        )
+        fig.update_layout(updatemenus=[colour_menu(buttons)])
     return fig
 
 
 def _layout(figure: go.Figure, x: str, y: str, height: int = 260) -> go.Figure:
-    """Common layout of the profile charts."""
+    """Common layout of the profile charts (a chart with a legend gets room for it below the x axis title)."""
+    legend = any(getattr(t, "showlegend", None) is not False for t in figure.data) and len(figure.data) > 1
+    if legend:
+        height += 40
     figure.update_layout(
         height=height,
-        margin=dict(l=50, r=10, t=40 if figure.layout.updatemenus else 10, b=40),
+        margin=dict(l=50, r=10, t=40 if figure.layout.updatemenus else 10, b=90 if legend else 40),
         xaxis_title=x,
         yaxis_title=y,
         bargap=0.15,
-        legend=dict(orientation="h", y=-0.25),
+        # The legend below the x axis title, never on it.
+        legend=dict(orientation="h", x=0, y=-0.18, yanchor="top"),
     )
     return figure
 
@@ -496,16 +502,15 @@ def events_figure(groups: pl.DataFrame) -> go.Figure:
 
 def trace_lengths_figure(lengths: pl.DataFrame) -> go.Figure:
     """Histogram of the object-trace lengths of the visiting handling units (`trace_lengths`) by object type, with the
-    median of the relations and of the visits per handling unit in the title line."""
+    medians of the relations and of the visits per handling unit in the axis title."""
     fig = coloured_figure(lengths, "n_relations", "histogram", {"object type": c.OBJECT_TYPE, "nothing": None})
+    title = "relations in the object trace"
     if lengths.height:
-        fig.add_annotation(
-            text=f"median: {lengths['n_relations'].median():g} relations, {lengths['n_visits'].median():g} visits "
-            f"({lengths['n_visits_here'].median():g} here) per handling unit",
-            x=0, xref="paper", xanchor="left", y=1.15, yref="paper", yanchor="top", showarrow=False, font=dict(size=11),
+        title += (
+            f" (median {lengths['n_relations'].median():g}; per handling unit {lengths['n_visits'].median():g} visits,"
+            f" {lengths['n_visits_here'].median():g} here)"
         )
-    fig.update_layout(margin=dict(t=40))
-    return _layout(fig, "relations in the object trace", "handling units")
+    return _layout(fig, title, "handling units")
 
 
 def variants_figure(rows: pl.DataFrame, max_label: int = 60) -> go.Figure:
@@ -548,7 +553,10 @@ def entries_exits_figure(rows: pl.DataFrame) -> go.Figure:
         part = rows.filter(pl.col("direction") == direction).reverse()
         fig.add_bar(x=part["visits"].to_list(), y=part["location"].to_list(), orientation="h", marker_color=colour, showlegend=False, row=1, col=col)
     n = max(rows.group_by("direction").len()["len"].max() or 1, 1)
-    return _layout(fig, "visits", "", height=max(220, 60 + 24 * n))
+    fig.update_yaxes(automargin=True)
+    fig = _layout(fig, "visits", "", height=max(240, 80 + 24 * n))
+    fig.update_layout(margin=dict(t=30))
+    return fig
 
 
 def targets_figure(rows: pl.DataFrame) -> go.Figure:
@@ -611,7 +619,7 @@ def location_profile(
         ("occupancy", "Handling units present", "How many handling units are at the location over time (entry +1, exit −1).", occupancy_figure(occupancy(visits))),
         ("activities", "Activities during visits", "Most frequent activities of the relations at the location within its visits (excursions left out); processing operations in pink.", activities_figure(visit_activities(resolved, high_level))),
         ("events", "Events per visit", "Distribution of the number of relations of a visit (from entry to exit, excursions included).", events_figure(groups)),
-        ("trace_lengths", "Trace lengths", "The handling units visiting the location by the length of their whole object trace (relations); the medians of the relations and of the visits per handling unit above the chart.", trace_lengths_figure(trace_lengths(resolved, relations, high_level))),
+        ("trace_lengths", "Trace lengths", "The handling units visiting the location by the length of their whole object trace (relations); the medians of the relations and of the visits per handling unit in the axis title.", trace_lengths_figure(trace_lengths(resolved, relations, high_level))),
         ("variants", "Most frequent variants", "The most frequent visit-location sequences of the handling units visiting the location (all their visits of V_map, ⊥ for unlocated visits), independent of the variants selected on the page.", variants_figure(top_variants(resolved, relations, high_level))),
     ]
     return key_numbers(resolved, high_level), charts

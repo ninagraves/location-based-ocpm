@@ -5,6 +5,7 @@
 // The group "Visits" (V_max and V_map of the settings bar) appears once the visits are computed in the background;
 // until then the table polls and says so.
 // Documented in docs/pages/instances.md, section "HU profile".
+import { duration } from "../lib/format";
 import { Anchor, Badge, Box, Button, Chip, Group, Loader, Pill, Popover, SimpleGrid, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useDebouncedValue, useElementSize } from "@mantine/hooks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -65,24 +66,6 @@ const DEFAULT_TABLE: TableState = {
   groups: [...GROUPS],
 };
 
-/**
- * A duration in seconds as a short text with at most two units, e.g. "2 h", "1 d 3 h", "4 min 30 s"; "–" if missing,
- * "0" for zero.
- */
-export const duration = (seconds: number | null | undefined) => {
-  if (seconds === null || seconds === undefined) return "–";
-  if (seconds === 0) return "0";
-  const units: [string, number][] = [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]];
-  const parts: string[] = [];
-  let rest = Math.round(seconds);
-  for (const [unit, size] of units) {
-    const n = Math.floor(rest / size);
-    if (n > 0 && parts.length < 2) parts.push(`${n} ${unit}`);
-    if (n > 0) rest -= n * size;
-    if (parts.length === 2) break;
-  }
-  return parts.join(" ") || `${seconds.toFixed(1)} s`;
-};
 
 /** A timestamp as "YYYY-MM-DD HH:MM:SS". */
 const stamp = (value: string | null | undefined) => (value ? value.replace("T", " ").slice(0, 19) : "–");
@@ -779,3 +762,5 @@ export const HuProfileTable = ({ ocelId, selected, onSelected }: { ocelId: strin
     </Stack>
   );
 };
+
+export { duration };
