@@ -10,6 +10,7 @@ import polars as pl
 import pytest
 
 from ocelescope_module_location_based_ocpm.derivation.level_files import MAPPING_SCHEMA
+from ocelescope_module_location_based_ocpm.visits.maximal import derive_maximal_visits
 from ocelescope_module_location_based_ocpm.visit_mapping.metrics import (
     DIRECTION_TEXT,
     METRIC_DIRECTIONS,
@@ -620,3 +621,27 @@ def test_every_metric_has_a_direction_in_its_hover(analyses):
     assert dict(lines)["p<sup>e</sup><sub>agr</sub> = 39/41"].endswith(
         "better: ↑ (higher)"
     )
+
+
+def test_excursion_duration_splits_two_visits_of_the_running_example():
+    """Concept (Deriving Visits, κ = 3, Δ_max = 2 h): m16 (c6 at A, e26-e30) splits into e26 and e30, m4
+    (c1 on T, e8-e14) into e8 and e13-e14; all other maximal visits stay (the mapping example still names c1 and c6 b1 and b6)."""
+    from datetime import timedelta
+
+    def visits(**kwargs) -> set[tuple]:
+        """The maximal visits as (hu, high-level location, first event, last event); ⊥ as "⊥"."""
+        _, table = derive_maximal_visits(
+            RELATIONS, agg=CONTEXT.agg, kappa=KAPPA, vehicles=CONTEXT.vehicles, processing=P, **kwargs
+        )
+        return set(
+            table.select("hu", pl.col("high_level").fill_null("⊥"), "first_event", "last_event").rows()
+        )
+
+    plain, limited = visits(), visits(max_excursion_duration=timedelta(hours=2))
+    assert plain - limited == {("b6", "A", "e26", "e30"), ("b1", "T", "e8", "e14")}
+    assert limited - plain == {
+        ("b6", "A", "e26", "e26"),
+        ("b6", "A", "e30", "e30"),
+        ("b1", "T", "e8", "e8"),
+        ("b1", "T", "e13", "e14"),
+    }

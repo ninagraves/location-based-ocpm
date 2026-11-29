@@ -48,7 +48,7 @@ class VisitAnalysis:
 
     Attributes:
         relations: One row per hu-event relation with position and high_level (for `analyse_visits` also
-            tie_rank, kappa, gap, gap_timestamps, gap_duration, starts_visit and visit_id, the maximal visit at
+            tie_rank, kappa, gap, gap_duration, starts_visit and visit_id, the maximal visit at
             the relation's own high-level location).
         visits: One row per visit: the columns of `maximal.visit_table`, the properties
             (`properties.visit_properties`) and the shift summary (`shifts.shift_summary`).
@@ -225,11 +225,11 @@ def analyse_visits(
     location: str = "loc",
     agg: Mapping[str, str] | None = None,
     vehicles: Collection[str] = (),
-    kappa: int | None = 0,
+    kappa: int = 0,
     processing: Collection[str] | None = None,
     ignore_vehicles: bool = False,
-    max_timestamps: int | None = None,
     max_excursion_duration: timedelta | None = None,
+    count_timestamps: bool = False,
     vehicles_outside_external: bool = False,
     storage_units: Collection[str] = (),
     with_waiting_times: bool = True,
@@ -244,14 +244,15 @@ def analyse_visits(
         location: Column of the current location loc (null = ⊥).
         agg: Location mapping L -> HL (partial, completed by identity); None = identity.
         vehicles: The set V.
-        kappa: κ_max, the maximum number of events of a deviating infix (κ(⊥) = 0); None = no limit (DD-V1).
+        kappa: κ_max ≥ 0, the maximum size of an excursion (κ(⊥) = 0); always required.
         processing: The processing operations P as event ids, used for the AS4 order of equal timestamps,
             the processing counts and the waiting times; None = the transformation events T.
         ignore_vehicles: DD-V2. True = relations on a vehicle do not count towards κ, even if the vehicle
             maps to another high-level location (`maximal.add_gaps`); default False.
-        max_timestamps: DD-V1. Maximum number of distinct timestamps of a deviating infix; None = off.
-        max_excursion_duration: DD-V1. Maximum duration of a deviating infix (its first event until the first
-            event back at hl); None = off.
+        max_excursion_duration: Δ_max, maximum duration of an excursion (its first event until the first
+            event back at hl), only in addition to κ; None = no limit.
+        count_timestamps: DD-V1. True = κ limits the distinct timestamps of an excursion instead of its
+            events (`maximal.add_gaps`); default False.
         vehicles_outside_external: DD-S1. True = a transfer with a relation outside hl is an external shift,
             also if it is only on vehicles; default False (`shifts.transfer_category`).
         storage_units: The set W (for the waiting times).
@@ -269,8 +270,8 @@ def analyse_visits(
         vehicles,
         ignore_vehicles,
         processing,
-        max_timestamps=max_timestamps,
         max_excursion_duration=max_excursion_duration,
+        count_timestamps=count_timestamps,
     )
     if isinstance(rel, pl.LazyFrame):
         rel, visits = pl.collect_all([rel, visits])
