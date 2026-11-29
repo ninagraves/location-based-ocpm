@@ -14,7 +14,7 @@ Per **scope** $\sigma$, an infix of $otrace(hu)$: either a visit, also at ⊥ (`
 
 They add up to the scope's duration, so the waiting time before a processing operation counts from the latest of entry, previous processing operation and storage removal.
 Per scope: number of processing operations and removals, total waiting, storage and remaining time, and whether it is a processing visit.
-Flags: two processing operations of one handling unit at one timestamp (DD-W3, F7 on the Overview page), and waiting times that become negative after deducting a processing duration (DD-W2).
+Flags: two processing operations of one handling unit at one timestamp (DD-W3, F7 on the Configuration page), and waiting times that become negative after deducting a processing duration (DD-W2).
 
 ## 2. How it is calculated
 
