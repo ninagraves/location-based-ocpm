@@ -341,7 +341,7 @@ def waiting_summary(visits: Frame, pieces: Frame) -> Frame:
 def simultaneous_processing(
     relations: Frame, processing: Collection[str] | None = None
 ) -> Frame:
-    """Flag (DD-W3, not a blocking error; F7 on the Overview page): two or more processing operations of one
+    """Flag (DD-W3, not a blocking error; F7 on the Configuration page): two or more processing operations of one
     handling unit at the same timestamp.
 
     AS4 orders them by event id, so the later one waits 0 after the earlier one (which is not wrong). The

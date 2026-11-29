@@ -28,7 +28,7 @@ If deriving with the change gives blocking errors, they are listed in red below 
 Running example with `data/running_example/configuration.json` (high-level locations A1, A2 → A, B1 → B, T unmapped; P = label ∪ T; upload `inputs/locations.csv` first).
 Step by step, with the functions involved:
 1. Apply the configuration (`apply_config`). `get_settings` → Level 3, transformations on, Locations low, visits with the defaults; the visits start computing in the background.
-   Overview page, key numbers: "Locations 4" (A1, A2, B1, T); processing operations 4 (cast slab, cut, label, roll). After about 0.1 s the bar shows |V_max| = 11 · |V_map| = 9.
+   Configuration page, overview section, key numbers: "Locations 4" (A1, A2, B1, T); processing operations 4 (cast slab, cut, label, roll). After about 0.1 s the bar shows |V_max| = 11 · |V_map| = 9.
 2. Switch Locations to high (`update_settings` with `location_mode="high"`). Nothing is derived again (the derivation already has $hl^k$); every page reloads and the visits are computed again with ℓ = $hl^k$.
    Key numbers: Locations tile "High-level locations 3" (A, B, T). Instances: c1's events e3, e4, e5 have $\widehat{hl}$ = A.
 3. Switch back to low: the cached derivation and the cached visits of step 1 are used again.
