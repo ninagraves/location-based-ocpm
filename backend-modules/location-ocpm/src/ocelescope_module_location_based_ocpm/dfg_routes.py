@@ -103,7 +103,8 @@ def request_key(request: DfgRequest) -> str:
     variants = sorted((t.object_type, t.variant_threshold) for t in request.type_thresholds if t.variant_threshold is not None)
     types = sorted(request.object_types) if request.object_types is not None else None
     categories = sorted(request.excluded_categories) if request.nodes == "activities" else []
-    return repr((types, request.variant_threshold, variants, activities, categories, request.nodes))
+    overrides = sorted(request.category_overrides) if categories else []
+    return repr((types, request.variant_threshold, variants, activities, categories, request.nodes, overrides))
 
 
 def node_location(derivation: Derivation, nodes: NodeKind) -> str:
@@ -160,7 +161,13 @@ def _graph(key: str, ocel: OCEL, derivation: Derivation, request: DfgRequest, lo
         # All arcs of the included traces: the page applies the arc settings itself (lib/dfgArcs.ts; Nina, 2026-11-15).
         all_arcs = [s.model_copy(update={"arc_threshold": 100.0, "arc_count": None}) for s in selection]
         return directly_follows_graph(
-            frames, all_arcs, traces, request.activities, stay=False, excluded_categories=request.excluded_categories
+            frames,
+            all_arcs,
+            traces,
+            request.activities,
+            stay=False,
+            excluded_categories=request.excluded_categories,
+            category_overrides=request.category_overrides,
         )
 
     return _cached(_graphs, (frame_key, request_key(request)), compute)
@@ -246,7 +253,14 @@ def save_directly_follows_graph(
     selection = resolve_selection(request.request, frames.objects, frames.handling_units.to_list())
     types = tuple(sorted({s.object_type for s in selection}))
     traces = _cached(_traces, (key, types), lambda: selected_traces(frames, types))
-    steps = included_traces(frames, selection, traces, request.request.activities, request.request.excluded_categories)
+    steps = included_traces(
+        frames,
+        selection,
+        traces,
+        request.request.activities,
+        request.request.excluded_categories,
+        request.request.category_overrides,
+    )
     events = kept_event_ids(steps.kept, request.activities)
     name = request.name.strip() or "DFG log"
     log = filtered_log(ocel, events)

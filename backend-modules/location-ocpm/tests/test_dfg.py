@@ -526,6 +526,20 @@ def test_deselected_event_categories_are_projected_out_first():
     assert {o.activity: o for o in graph.activity_options}["load"].variant_threshold_needed is None
 
 
+def test_checked_activity_overrides_a_deselected_category():
+    """Nina, 2026-11-29: an activity checked by hand keeps its events although its category is off ("load" with Move to
+    vehicle off); the other activities of the category stay removed."""
+    frames = _with_categories(_pallet_example())
+    setting = [TypeSetting(object_type="pallet", variant_threshold=100)]
+    every = every_activity(frames, "pallet")
+    graph = directly_follows_graph(
+        frames, setting, activities=every, excluded_categories=["to_vehicle", "other_movement"], category_overrides=["load"]
+    )
+    shown = {a.activity for a in graph.activities}
+    assert "load" in shown and "ship" not in shown
+    assert ("pack", "load") in arcs_of(graph, "pallet")
+
+
 def test_activity_badges_count_the_events_per_category():
     """The activity list counts the events per category: per activity (events with a handling unit) and per type."""
     frames = _with_categories(_pallet_example())

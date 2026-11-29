@@ -58,6 +58,12 @@ export type DfgState = {
   removed: ArcKey[];
   /** Deselected event categories (keys, e.g. "to_vehicle"); their events are removed from the traces first. */
   excludedCategories: string[];
+  /**
+   * Activities checked by hand that keep all their events although a category of them is switched off (Nina,
+   * 2026-11-29: checking overrides the categories switched off before). Switching a category off again drops the
+   * activities with events in it. Missing in older stored states (= none).
+   */
+  categoryOverrides?: string[];
   arcLabel: ArcLabel;
   direction: Direction;
   compact: boolean;
@@ -102,7 +108,28 @@ export const toRequest = (state: DfgState, nodes: DfgNodes = "activities"): DfgR
     .map(([object_type, t]) => ({ object_type, variant_threshold: t.variant ?? null })),
   activities: state.activities,
   excluded_categories: state.excludedCategories,
+  category_overrides: state.categoryOverrides ?? [],
 });
+
+/** The category overrides after checking (add) or unchecking (remove) activities. */
+export const withOverride = (overrides: string[] | undefined, activities: string[], add: boolean): string[] => {
+  const current = new Set(overrides ?? []);
+  for (const a of activities) {
+    if (add) current.add(a);
+    else current.delete(a);
+  }
+  return [...current].sort();
+};
+
+/**
+ * The state after a change of the event category chips: switching a category off drops the overrides of the
+ * activities with events in it, so that the new choice applies to them again (Nina, 2026-11-29).
+ */
+export const withCategories = (state: DfgState, excludedCategories: string[], options: DfgActivityOption[]): DfgState => {
+  const newlyOff = excludedCategories.filter((k) => !state.excludedCategories.includes(k));
+  const affected = new Set(options.filter((o) => newlyOff.some((k) => (o.categories?.[k] ?? 0) > 0)).map((o) => o.activity));
+  return { ...state, excludedCategories, categoryOverrides: (state.categoryOverrides ?? []).filter((a) => !affected.has(a)) };
+};
 
 /**
  * The arc settings of a state, for `filterArcs` (own values of a type first, then the general ones). In "general"
@@ -139,7 +166,7 @@ export const INFO = {
   objectTypes:
     "Checked object types are drawn with their directly-follows arcs, start and end nodes. Unchecked object types that are involved in the shown events appear only as circles on the activity nodes. Default: the object types of the handling units. Unfold a type for its own values.",
   categories:
-    "Event categories: an event is removed from the traces (before anything else, like deselecting an activity) only when all categories it belongs to are deselected. Move to vehicle / storage: movements whose target location is a vehicle / storage unit. Other movements: all other movements (target location neither, or not given). Every movement is in exactly one of these three; it stays while a processing or transforming chip it also belongs to is on. Events in no category are not affected by the chips (the activity selection still applies).",
+    "Event categories: an event is removed from the traces (before anything else, like deselecting an activity) only when all categories it belongs to are deselected. Move to vehicle / storage: movements whose target location is a vehicle / storage unit. Other movements: all other movements (target location neither, or not given). Every movement is in exactly one of these three; it stays while a processing or transforming chip it also belongs to is on. Events in no category are not affected by the chips (the activity selection still applies). Checking an activity in the list overrides the chips switched off before: it keeps all its events; switching one of its categories off again removes them again.",
   activities:
     "Activities by number of events that involve a handling unit (in brackets). The events of an unchecked activity are removed from the traces before anything else (as in Ocelescope): a trace a, b, c without b becomes a, c. Unfold an activity for its events per object type and to (de)select it for single selected types. Default per type: its most frequent 40 % of activities (at least 3, at most 10) among those with events left after the event categories, plus every activity preselected for another selected handling-unit type. Upper part: the activities in the graph. Lower part: the others, each with the value it needs: in blue the smallest Arcs (projection) that would show it (it is on an included trace, but none of its arcs is kept), in grey the smallest variant threshold that would put it on an included trace. Unfold for the values per type. The search finds activities by name. It also offers chips below the search box: object types (at least 4 letters of the name, or the full name) and event categories (at least 4 letters of movement(s), vehicle(s), storage, other, processing, transformation(s) / transforming). Click a chip to list every activity the type is involved in, or with events in the category, most such events first; further chips stack (only activities matching all of them).",
   chips:
@@ -147,7 +174,7 @@ export const INFO = {
   picked:
     "The activities matching all picked chips, most first. The number in brackets: for an object type its events involving an object of the type (for a handling-unit type: one of its handling units), for a category its events in the category among those with a handling unit (activities without a handling unit have none), for a type and a category the type's events in the category. With two types or two categories the list has no number of events shared by both, so the smaller of their numbers is shown and used. Ties: events with a handling unit, then events in the log, then name. One list, without the parts; activities not in the graph keep their value on the right. The search text narrows the list further; a chip's cross removes it, the cross above all of them goes back to all activities.",
   outside:
-    "Activities not in the graph. Blue: on an included trace, but none of its arcs is kept; the number is the smallest Arcs (projection) (of any selected type) that keeps one, \"display\" if Arcs (projection) keeps one but Arcs (display) or a removal by hand hides it. Grey: on no included trace; the number is the smallest variant threshold (of any selected type) that would put it on one (for an unchecked activity: if it were checked). Without a number, no threshold helps: “removed by an event category” means all its events were removed by the event category chips above the graph (each of them is only in categories that are switched off), checked or not, e.g. “load truck” with Move to vehicle off; “type not selected” means only unselected types have it. Unfold for each selected type.",
+    "Activities not in the graph. Blue: on an included trace, but none of its arcs is kept; the number is the smallest Arcs (projection) (of any selected type) that keeps one, \"display\" if Arcs (projection) keeps one but Arcs (display) or a removal by hand hides it. Grey: on no included trace; the number is the smallest variant threshold (of any selected type) that would put it on one (for an unchecked activity: if it were checked). Without a number, no threshold helps: “removed by an event category” means all its events were removed by the event category chips above the graph (each of them is only in categories that are switched off), e.g. “load truck” with Move to vehicle off; checking it brings its events back; “type not selected” means only unselected types have it. Unfold for each selected type.",
   withoutHu:
     "Activities with no event that involves a handling unit (not in the graph). The value names the object type for which the activity is easiest to include: the type with the smallest variant threshold that puts it on an included trace, if that type were selected with its default activities (and the activity checked), e.g. “operator · ≥ 67 %”. Blue as above: on an included trace of a selected type, but none of its arcs is kept. Unfold for the value of every type, selected or not.",
   arcLabel: "What the number on an arc counts: traversals (an object repeating the arc counts each time) or distinct objects.",
@@ -567,7 +594,7 @@ const PROJECTION_HINT =
   "For the Arcs (projection) slider: the smallest value (of any selected type) at which an arc of the activity is kept. \"display\": Arcs (projection) already keeps one, but Arcs (display) or an arc removed by hand hides it.";
 /** Hover text of a grey number (lower part, on no included trace). */
 const VARIANT_HINT =
-  "For the Variants slider: the smallest variant threshold (of any selected type) that puts the activity on an included trace (for an unchecked activity: if it were checked). \"event category\" / \"removed by an event category\": all events of the activity were removed by the event category chips above the graph (every category of each of its events is switched off), so no variant threshold helps, checked or not; switch a chip on again. Unfolded: the exact values (up to 3 decimals). \"type not selected\": only unselected object types have the activity.";
+  "For the Variants slider: the smallest variant threshold (of any selected type) that puts the activity on an included trace (for an unchecked activity: if it were checked). \"event category\" / \"removed by an event category\": all events of the activity were removed by the event category chips above the graph (every category of each of its events is switched off), so no variant threshold helps; check it (this overrides the chips) or switch a chip on again. Unfolded: the exact values (up to 3 decimals). \"type not selected\": only unselected object types have the activity.";
 /** Hover text of the value of an activity without handling units (third part). */
 const EASIEST_HINT =
   "For the Variants slider of the named object type: the type for which the activity is easiest to include, i.e. the smallest variant threshold that would put it on an included trace if that type were selected with its default activities (and the activity checked). Select the type under Object types first. Unfold for every type.";
@@ -770,7 +797,7 @@ export const DfgSettings = ({
         const current = activities[t] ?? includedOf(t);
         activities[t] = include ? [...new Set([...current, activity])] : current.filter((a) => a !== activity);
       }
-      return { ...s, activities };
+      return { ...s, activities, categoryOverrides: withOverride(s.categoryOverrides, [activity], include) };
     });
   // Select all search results for every selected type with events of them (Nina, 2026-11-16).
   const selectAll = (options: DfgActivityOption[]) =>
@@ -781,7 +808,7 @@ export const DfgSettings = ({
           const current = activities[t.object_type] ?? includedOf(t.object_type);
           activities[t.object_type] = [...new Set([...current, o.activity])];
         }
-      return { ...s, activities };
+      return { ...s, activities, categoryOverrides: withOverride(s.categoryOverrides, options.map((o) => o.activity), true) };
     });
   // Upper part: the activities in the graph; lower part: the others (Nina, 2026-11-17; before: upper part = on an
   // included trace). Lower part: first those on an included trace (Arcs (projection) needed, in blue), then the

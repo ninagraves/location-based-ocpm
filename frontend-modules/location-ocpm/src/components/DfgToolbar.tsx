@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { DfgEventCategory, DirectlyFollowsGraph } from "../api/locationBasedOcpm";
 import type { ArcLabel, Direction, PaperRatio } from "../lib/dfgLayout";
 import { num } from "../lib/format";
-import { DEFAULT_STATE, type DfgState, INFO } from "./DfgSettings";
+import { DEFAULT_STATE, type DfgState, INFO, withCategories } from "./DfgSettings";
 
 /**
  * A sheet of paper as a small outlined rectangle (ratio 1 : √2), upright or lying, with "A4" next to it; the label of
@@ -199,7 +199,7 @@ export const DfgToolbar = ({
       <CategoryChips
         categories={graph.event_categories ?? []}
         excluded={state.excludedCategories}
-        onChange={(excludedCategories) => setState((s) => ({ ...s, excludedCategories }))}
+        onChange={(excludedCategories) => setState((s) => withCategories(s, excludedCategories, graph.activity_options ?? []))}
       />
     </Group>
     <Group gap={8} wrap="wrap">

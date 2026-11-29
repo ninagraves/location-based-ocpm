@@ -123,6 +123,9 @@ class DfgRequest(BaseModel):
         excluded_categories: Deselected event categories (`categories.CATEGORIES` keys); an event is removed from
             the traces first if all its categories are deselected. Default: Movements, Move to vehicle and Move to storage
             (`categories.DEFAULT_EXCLUDED`).
+        category_overrides: Activities checked by hand that keep all their events although event categories they
+            belong to are deselected (Nina, 2026-11-29; the page adds an activity when it is checked and drops it
+            when a category of its events is switched off again).
         nodes: "activities" (default), "locations" or "high_level_locations": nodes are the location runs of the
             handling units at loc^k or hl^k (`location_runs.py`; Nina, 2026-11-29); `activities` then selects
             locations, and the event categories do not apply.
@@ -137,6 +140,7 @@ class DfgRequest(BaseModel):
     stay_connected: bool = DEFAULT_STAY_CONNECTED
     removed_arcs: list[ArcKey] = Field(default_factory=list)
     excluded_categories: list[str] = Field(default_factory=lambda: list(DEFAULT_EXCLUDED))
+    category_overrides: list[str] = Field(default_factory=list)
     nodes: NodeKind = "activities"
 
 
@@ -489,6 +493,7 @@ def included_traces(
     traces: pl.DataFrame | None = None,
     activities: Mapping[str, Collection[str]] | None = None,
     excluded_categories: Collection[str] = (),
+    category_overrides: Collection[str] = (),
 ) -> IncludedTraces:
     """Steps 1 to 3: traces of the selected types, event categories, activity projection, variant filter.
 
@@ -501,6 +506,7 @@ def included_traces(
         activities: Selected activities per object type; a missing type gets `projection.default_activities` (from
             the activities with events left after the event categories, `activities_with_events`).
         excluded_categories: Deselected event categories.
+        category_overrides: Activities that keep all their events whatever their categories.
 
     Returns:
         IncludedTraces: The intermediate results.
@@ -516,7 +522,7 @@ def included_traces(
     hu_types = set(frames.objects.filter(pl.col(d.OBJECT).is_in(hu))[c.OBJECT_TYPE].unique().to_list())
     shared = [t for t in settings if t in hu_types]
     if frames.categories is not None:
-        traces = remove_categories(traces, frames.categories, excluded_categories)
+        traces = remove_categories(traces, frames.categories, excluded_categories, category_overrides)
     # Defaults only from the activities with events left after the event categories (Nina, 2026-11-19).
     left = activities_with_events(type_activities, traces)
     included = default_activities(left, [t for t in settings if t not in (activities or {})], shared)
@@ -546,6 +552,7 @@ def directly_follows_graph(
     removed: Collection[tuple[str, str | None, str | None]] = (),
     excluded_categories: Collection[str] = (),
     arc_total: int | None = None,
+    category_overrides: Collection[str] = (),
 ) -> DirectlyFollowsGraph:
     """The directly-follows graph of the selected object types.
 
@@ -566,6 +573,7 @@ def directly_follows_graph(
             activity selection).
         arc_total: Arcs (display) in "general" mode: one limit shared by the types without an own arc count
             (`arcs.arc_count_filter`); None = per type.
+        category_overrides: Activities that keep all their events whatever their categories (`DfgRequest`).
 
     Returns:
         DirectlyFollowsGraph: Object types, activity nodes and shown arcs.
@@ -574,7 +582,7 @@ def directly_follows_graph(
     if selection is None:
         selection = default_selection(frames.objects, hu)
     settings = {s.object_type: s for s in selection}
-    steps = included_traces(frames, selection, traces, activities, excluded_categories)
+    steps = included_traces(frames, selection, traces, activities, excluded_categories, category_overrides)
     type_activities, shared, included = steps.type_activities, steps.shared, steps.included
     unprojected, variants, variant_thresholds = steps.unprojected, steps.variants, steps.variant_thresholds
     kept_traces = steps.kept
