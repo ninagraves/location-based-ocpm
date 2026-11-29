@@ -113,8 +113,10 @@ Alternatives considered: a row-by-row loop per handling unit (closer to the form
 ## 4. Location before an event and previous location (concept box "Location before an event")
 
 - `add_before(relations, k)`: before_{loc^k}((e, hu)) = loc^k at the latest strictly earlier time step of hu with loc^k ≠ ⊥ (forward fill, shifted by one time step).
-- `add_ploc(relations, k)`: ploc^k = puloc(e) where provided, else before_{loc^k}.
-Example: `data/running_example/expected/ploc_1.csv`; e.g. (c1, e13): before_{loc^1} = A2, puloc = A1, so ploc^1 = A1.
+- `add_ploc(relations, k)`: ploc^k = before_{loc^k} where it is not ⊥, else puloc(e) where provided, else ⊥ (concept block ^before-ploc, decided 2026-11-29).
+A provided pickup location is only used where the location before the event is unknown; one that differs from a known before_{loc^k} is not used but flagged (F4, `flags.f4_location_gaps`, which compares puloc with before^k directly).
+Example: `data/running_example/expected/ploc_1.csv`; e.g. (c1, e13): before_{loc^1} = A2, puloc = A1, so ploc^1 = A2 and F4 flags c1; (c2, e6): before_{loc^1} = ⊥, so ploc^1 = puloc = A1.
+How to change: the priority is the order of the arguments of `pl.coalesce` in `add_ploc` (the earlier rule, pickup location first, was `pl.coalesce(puloc, before^k)`).
 
 ## 5. Locatedness, agreement and eloc (concept boxes "Locatedness", "Location Agreement")
 
@@ -158,6 +160,6 @@ All flag functions are demonstrated on the running example in `notebooks/flags.i
 `notebooks/location_derivation.ipynb` walks through steps 1 to 5 on the running example (locatedness and agreement included), showing every input and output frame, and explains each function and its parameters.
 It ends by saving the mapping of every level with `level_files.save_level_mappings` to `data/running_example/derived/locations_level_{k}.csv` (k = 0..3).
 
-File format: one row per hu-event relation, sorted by hu, time, event; columns event, hu, object_type, time, activity, is_movement, is_transformation, `loc` (= loc^k), `ploc` (= ploc^k); time in ISO format, ⊥ as an empty cell.
+File format: one row per hu-event relation, sorted by hu, time, event; columns event, hu, object_type, time, activity, is_movement, is_transformation, `loc` (= loc^k), `ploc` (= ploc^k), `puloc` (the provided pickup location, level-independent; `LEVEL_FILE_COLUMNS`, kept because ploc^k hides a pickup location that differs from a known location before; the hand-written example mappings use `MAPPING_COLUMNS` without it); time in ISO format, ⊥ as an empty cell.
 Other notebooks read a level with `level_files.load_level_mapping(folder, k)`, which restores the column types.
 `test_level_files.py` checks that the committed files match the current derivation: after a change to the derivation or the running example, rerun the notebook and commit the files.

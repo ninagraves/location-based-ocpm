@@ -3,8 +3,8 @@
 Concept draft: `claude_notes/Object Timeline (draft).md`; documented in `docs/resources/object-timeline.md`.
 A variation of the playground's object timeline (material_flow_analysis, `ObjectTimeline.tsx`): the bands show
 loc (and agg(loc)), processing operations are stars, other events circles, consumption/production at
-transformation events colours the event markers, and a movement whose pickup location differs from the location
-after the previous event gets a different tick. Flags are not shown.
+transformation events colours the event markers, and a movement whose provided pickup location differs from the
+known location before it (the location gaps of flag F4) gets a different tick. Flags are not shown.
 
 The data is prepared in small steps, each a function of its own (all take and return polars frames):
 1. `add_high_level_locations`: hl = agg(loc) and the high-level previous location agg(ploc).
@@ -15,7 +15,7 @@ The data is prepared in small steps, each a function of its own (all take and re
 6. `add_positions`: trace position and x per relation on the "event order" or "time" axis; events with the
    same timestamp get their own x, in the AS4 order of `visits/order.py` (movements, then processing
    operations, then the rest, each by event id).
-7. `add_pickup_differs`: movements whose pickup location differs from the location after the previous event.
+7. `add_pickup_differs`: movements whose provided pickup location differs from the known location before them.
 `timeline_relations` runs steps 1 to 7 on a relations frame (a saved level mapping or `Derivation.relations`).
 From its output:
 8. `band_segments`: the coloured stretches of the low-level or high-level band.
@@ -55,6 +55,8 @@ BandLevel = Literal["low", "high"]
 LOC = "loc"
 #: Previous location ploc((e, hu)); null = ⊥.
 PLOC = "ploc"
+#: Provided pickup location puloc(e) (optional column); null = not provided.
+PULOC = "puloc"
 
 # Columns added by the steps.
 #: High-level location agg(loc((e, hu))); null = ⊥.
@@ -75,9 +77,7 @@ IS_PRODUCED = "is_produced"
 MARKER = "marker"
 #: Role of the handling unit at the event: "produced", "consumed", "consumed and produced", or null.
 ROLE = "role"
-#: loc of the previous relation of the handling unit (null for its first relation or ⊥).
-PREV_LOC = "prev_loc"
-#: True for a movement whose ploc (pickup location) is known and differs from PREV_LOC (also known).
+#: True for a movement whose provided pickup location differs from the known location before it (F4).
 PICKUP_DIFFERS = "pickup_differs"
 
 #: Values of the column `ROLE`.
@@ -93,7 +93,7 @@ TICK = "#343a40"
 SYMBOL = {"processing": "star", "other": "circle", "movement": "line-ns-open"}
 #: Marker sizes by marker shape (a star looks smaller than a circle of the same size).
 SIZE = {"processing": 17, "other": 10, "movement": 16}
-#: Movement tick whose pickup location differs from the previous location (Nina 2026-10-31: visible, not
+#: Movement tick whose pickup location differs from the location before it (Nina 2026-10-31: visible, not
 #: dominant; details in the hover): a small open diamond instead of the tick.
 PICKUP_DIFFERS_SYMBOL = "diamond-tall-open"
 PICKUP_DIFFERS_SIZE = 13
@@ -385,27 +385,32 @@ def add_positions(
 
 
 def add_pickup_differs(relations: pl.DataFrame) -> pl.DataFrame:
-    """Add the previous location and whether a movement's pickup location differs from it.
+    """Add whether a movement's provided pickup location differs from the known location before it.
 
-    prev_loc = loc of the handling unit's previous relation (in the order of `add_positions`; for a movement
-    that is a relation at an earlier timestamp, since movements come first among tied events and RQ3 allows
-    one movement per handling unit and timestamp). pickup_differs is true for a movement (e ∈ M) with
-    ploc ≠ ⊥, prev_loc ≠ ⊥ and ploc ≠ prev_loc, i.e. a provided pickup location that disagrees.
-    The band shows loc only; this is marked on the movement (Nina 2026-10-31).
+    pickup_differs is true for a movement (e ∈ M) with puloc(e) ≠ ⊥, ploc((e, hu)) ≠ ⊥ and
+    puloc(e) ≠ ploc((e, hu)). Since ploc = before_loc where that is known and puloc only where it is ⊥
+    (`derivation.levels.add_ploc`), this is exactly puloc(e) ≠ before_loc((e, hu)) with both known, i.e. the
+    location gaps of flag F4 (`derivation.flags.f4_location_gaps`) at the movements: where before_loc = ⊥,
+    ploc is puloc and nothing is marked. The band shows loc only; this is marked on the movement
+    (Nina 2026-10-31). Without the column puloc (e.g. a hand-written mapping), nothing is marked.
+
+    Example (running example, Level 3): c1 is at A2 after e11; e13 provides the pickup location A1, so
+    ploc((e13, c1)) = A2 and (e13, c1) is marked.
 
     Args:
-        relations: Output of `add_positions` (sorted by handling unit and trace position) with loc, ploc.
+        relations: Relations frame with is_movement and ploc, and optionally puloc.
 
     Returns:
-        pl.DataFrame: `relations` with the columns prev_loc and pickup_differs.
+        pl.DataFrame: `relations` with the column pickup_differs (and puloc, null, if it was missing).
     """
-    out = relations.with_columns(pl.col(LOC).shift(1).over(c.HU).alias(PREV_LOC))
-    return out.with_columns(
+    if PULOC not in relations.columns:
+        relations = relations.with_columns(pl.lit(None, dtype=pl.String).alias(PULOC))
+    return relations.with_columns(
         (
             pl.col(c.IS_MOVEMENT).fill_null(False)
+            & pl.col(PULOC).is_not_null()
             & pl.col(PLOC).is_not_null()
-            & pl.col(PREV_LOC).is_not_null()
-            & (pl.col(PLOC) != pl.col(PREV_LOC))
+            & (pl.col(PULOC) != pl.col(PLOC))
         ).alias(PICKUP_DIFFERS)
     )
 
@@ -424,7 +429,7 @@ def timeline_relations(
 
     Args:
         relations: One row per hu-event relation with columns event, hu, object_type, time, activity,
-            is_movement, is_transformation, loc and ploc (e.g. a saved level mapping).
+            is_movement, is_transformation, loc and ploc, optionally puloc (e.g. a saved level mapping).
         handling_units: Handling units to show, top to bottom in this order; None = all, by first event.
         agg: Location mapping (partial, completed by identity).
         vehicles: The set V.
@@ -436,7 +441,7 @@ def timeline_relations(
     Returns:
         pl.DataFrame: The columns of `relations` (only the shown handling units) plus hu_order,
         high_level, prev_high_level, is_vehicle, prev_is_vehicle, is_processing, is_consumed, is_produced,
-        marker, role, tie_rank, position, x, prev_loc and pickup_differs; sorted by hu_order and trace position.
+        marker, role, tie_rank, position, x and pickup_differs; sorted by hu_order and trace position.
     """
     order = hu_order(relations, handling_units, max_handling_units)
     out = relations.filter(pl.col(c.HU).is_in(list(order))).with_columns(
@@ -470,8 +475,10 @@ def timestamp_before(relations: pl.DataFrame, level: BandLevel = "low") -> pl.Da
     """The location of each handling unit just before each of its timestamps.
 
     For hu and a timestamp t of its trace: ploc((m, hu)) of the movement m at t if there is one (unique by
-    RQ3; it carries the provided pickup location), else ploc((e, hu)) of any relation at t (all equal:
-    without a pickup location, ploc is before_loc, which only depends on the timestamp).
+    RQ3; where before_loc is ⊥, it carries the provided pickup location), else ploc((e, hu)) of any relation
+    at t (all equal: without a pickup location, ploc is before_loc, which only depends on the timestamp).
+    Only the first timestamp is used (the lead-in of `band_segments`), where before_loc is always ⊥; so the
+    lead-in shows the pickup location of a first movement, if provided.
 
     Args:
         relations: Output of `timeline_relations`.
@@ -498,7 +505,8 @@ def band_segments(
 
     Per handling unit with relations r_1, ..., r_n in trace order (x increasing):
     - after r_j, the band shows loc(r_j) up to r_{j+1} (only loc, Nina 2026-10-31: a pickup location that
-      disagrees is marked on the movement instead, see `add_pickup_differs`);
+      differs from the location before the movement is marked on the movement instead, see
+      `add_pickup_differs`);
     - lead-in: if the location before the first timestamp is known and the handling unit is not produced at
       it, the band starts `reach` before r_1 with that location;
     - continuation: after r_n, the band goes on for `reach` with loc(r_n), unless the handling unit is
@@ -663,7 +671,7 @@ def _relation_hover(row: dict) -> str:
     role = f": {row[ROLE]}" if row[ROLE] else ""
     vehicle = " (vehicle)" if row[IS_VEHICLE] else ""
     differs = (
-        f"<br><i>pickup location {row[PLOC]} ≠ location after the previous event {row[PREV_LOC]}</i>"
+        f"<br><i>pickup location {row[PULOC]} ≠ location before the event {row[PLOC]}</i>"
         if row.get(PICKUP_DIFFERS)
         else ""
     )
@@ -710,7 +718,7 @@ def object_timeline(
     - the lifespan line just below the band, with a tick at the first and the last event;
     - markers: processing operations are stars, other events that are not movements circles, both above
       the band with the activity name written at an angle; movements sit on the band: a vertical tick (a
-      small open diamond if the pickup location differs from the previous location, see
+      small open diamond if the provided pickup location differs from the location before it, see
       `add_pickup_differs`; details in the hover), or ▲/▼ if the handling unit is produced/consumed there;
       a processing movement is a star on the band;
       colour by role: produced green, consumed pink, consumed and produced amber, none dark grey.
@@ -935,7 +943,7 @@ def object_timeline(
                 x=flagged[X],
                 y=flagged["_y"],
                 mode="markers",
-                name="movement: pickup ≠ previous location",
+                name="movement: pickup ≠ location before",
                 legendgroup="event",
                 legendgrouptitle_text="event",
                 marker={

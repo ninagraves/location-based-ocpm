@@ -16,15 +16,15 @@ For selected handling units, one row each (top to bottom; default by first event
 ## How it is calculated
 Concept draft, sections 3 and 5:
 - After $r_j$, the band shows $loc(r_j)$ up to $r_{j+1}$ (only $loc$, Nina 2026-10-31).
-- Lead-in of length $\delta$ before the first event with the location just before its timestamp ($ploc$ of the movement at it if there is one, else of any relation there; `timestamp_before`), unless unknown or the handling unit is produced there.
+- Lead-in of length $\delta$ before the first event with the location just before its timestamp ($ploc$ of the movement at it if there is one, else of any relation there; `timestamp_before`; before the first event $before_{loc} = \bot$, so this is the pickup location of a first movement, if provided), unless unknown or the handling unit is produced there.
 - After the last event: continuation of length $\delta$, unless the handling unit is consumed there.
 - ⊥ stretches are gaps; neighbouring stretches with the same location and vehicle status are merged.
 - The high-level band uses $agg(loc)$ (and $agg(ploc)$ for the lead-in); vehicle status from the low-level location, so it is hatched where the handling unit is on a vehicle (Nina 2026-10-31).
-- Pickup disagreement: a movement with $ploc \ne \bot$, previous $loc \ne \bot$ and $ploc \ne$ previous $loc$ (`add_pickup_differs`).
+- Pickup disagreement: a movement with $puloc(e) \ne \bot$, $ploc \ne \bot$ and $puloc(e) \ne ploc$ (`add_pickup_differs`). Since $ploc = before_{loc}$ where that is known and $puloc$ only where it is $\bot$ (`derivation.levels.add_ploc`), these are exactly the location gaps of flag F4 at movements. Needs the column `puloc` (in saved level files and `Derivation.relations`); without it, nothing is marked.
 - $\delta$: 0.3 positions, or 1 % of the time span (at least 30 s) (halved, Nina 2026-10-31).
 
 ## Example
-Running example, Level 3, c1 (event order): low-level band A1 [3, 5], A2 [5, 7], B1 [7, 8], T hatched [8, 9], A2 [9, 13], T hatched [13, 14.3]; high-level band A [3, 7], B [7, 8], T [8, 9], A [9, 13], T [13, 14.3]. e13 picks c1 up at A1 although it was at A2: open diamond at e13.
+Running example, Level 3, c1 (event order): low-level band A1 [3, 5], A2 [5, 7], B1 [7, 8], T hatched [8, 9], A2 [9, 13], T hatched [13, 14.3]; high-level band A [3, 7], B [7, 8], T [8, 9], A [9, 13], T [13, 14.3]. e13 picks c1 up at A1 although it was at A2 ($ploc((e13, c1)) = A2$): open diamond at e13.
 Edge cases: `data/timeline_example/` (see its README).
 
 ## Same timestamp
@@ -53,7 +53,7 @@ None (draft outside the tool). The playground timeline ignored global filters; t
 5. `add_markers(relations)`: marker (processing/movement/other), role.
 6. `hu_order(relations, handling_units, max_handling_units)`: row order (at most 50).
 7. `add_positions(relations, axis, processing)`: tie_rank, position and x (ties by AS4 via `visits.order.sort_by_seq`).
-8. `add_pickup_differs(relations)`: prev_loc, pickup_differs. `timeline_relations(...)` runs 1 to 8.
+8. `add_pickup_differs(relations)`: pickup_differs (adds a null `puloc` if the column is missing). `timeline_relations(...)` runs 1 to 8.
 9. `timestamp_before(relations, level)`: location just before each timestamp (for the lead-in).
 10. `band_segments(relations, level, reach)`: the band stretches (`continuation` gives the default reach).
 11. `tie_groups`, `shared_events`, `lifespans`.

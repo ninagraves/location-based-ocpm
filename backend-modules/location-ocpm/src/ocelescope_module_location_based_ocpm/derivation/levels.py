@@ -75,7 +75,14 @@ def add_before(relations: pl.DataFrame, level: int) -> pl.DataFrame:
 
 
 def add_ploc(relations: pl.DataFrame, level: int) -> pl.DataFrame:
-    """ploc^k: the provided pickup location where there is one, else before_{loc^k}.
+    """ploc^k: before_{loc^k} where it is known, else the provided pickup location, else ⊥.
+
+    ploc^k((e, hu)) = before_{loc^k}((e, hu)) if it is not ⊥; puloc(e) if e ∈ dom(puloc); ⊥ otherwise
+    (`overview/concepts/Deriving Locations.md`, ^before-ploc). A pickup location is only used where the
+    location before the event is unknown; one that differs from a known before_{loc^k} is not used but
+    flagged (F4, `flags.f4_location_gaps`). Example (running example, Level 1): c1 is at A2 after e11 and
+    e13 provides the pickup location A1, so ploc^1((e13, c1)) = A2; for (e6, c2), before_{loc^1} = ⊥,
+    so ploc^1 = puloc(e6) = A1.
 
     Args:
         relations: Relations frame with columns puloc and before^k (see `add_before`).
@@ -84,7 +91,7 @@ def add_ploc(relations: pl.DataFrame, level: int) -> pl.DataFrame:
     Returns:
         pl.DataFrame: With column ploc^k.
     """
-    return relations.with_columns(pl.coalesce(c.PULOC, c.before(level)).alias(c.ploc(level)))
+    return relations.with_columns(pl.coalesce(c.before(level), c.PULOC).alias(c.ploc(level)))
 
 
 def first_location(relations: pl.DataFrame) -> pl.DataFrame:
