@@ -1,6 +1,6 @@
 // The instance page: the HU profile (one row per handling unit; rows can be selected), then, for the selected
-// handling units, the object traces, the lineage chart, the object graph and the HU timeline, each with its own
-// settings row.
+// handling units, the object traces, the lineage chart, the object graph, the HU timeline and the visit traces, each
+// with its own settings row.
 // Documented in docs/pages/instances.md.
 import { Box, Button, Card, Group, Pill, Stack, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -18,6 +18,7 @@ import {
 import { DEFAULT_OBJECT_GRAPH, ObjectGraphChart, type ObjectGraphSettings, useObjectGraph } from "../components/ObjectGraphChart";
 import { ModulePage } from "../components/ModulePage";
 import { DEFAULT_OBJECT_TRACES, ObjectTracesChart, type ObjectTracesSettings } from "../components/ObjectTracesChart";
+import { DEFAULT_VISIT_TRACES, VisitTracesChart, type VisitTracesSettings, VisitTracesSettingsRow } from "../components/VisitTracesChart";
 import { useMemoryState, usePageState } from "../lib/pageState";
 import { useObjectTypeColours } from "../lib/objectTypeColours";
 
@@ -89,6 +90,8 @@ const InstancesContent = ({ ocelId }: { ocelId: string }) => {
   const timelineSettings = { ...DEFAULT_TIMELINE, ...timelineStored };
   const [tracesStored, setTraces] = usePageState<ObjectTracesSettings>(`instances.traces.${ocelId}`, DEFAULT_OBJECT_TRACES);
   const tracesSettings = useMemo(() => ({ ...DEFAULT_OBJECT_TRACES, ...tracesStored }), [tracesStored]);
+  const [visitTracesStored, setVisitTraces] = usePageState<VisitTracesSettings>(`instances.visitTraces.${ocelId}`, DEFAULT_VISIT_TRACES);
+  const visitTracesSettings = useMemo(() => ({ ...DEFAULT_VISIT_TRACES, ...visitTracesStored }), [visitTracesStored]);
   const lineage = useSelectionLineage(ocelId, selected, lineageSettings);
   // The first profile page carries whether the log has high-level locations (timeline settings).
   const { data: profile } = useQuery({
@@ -125,8 +128,9 @@ const InstancesContent = ({ ocelId }: { ocelId: string }) => {
     <Stack gap="md">
       <ChartCard title="HU profile">
         <Text size="xs" c="dimmed">
-          One row per handling unit; values use the low-level locations of the selected level (no visits). Tick rows to
-          show their lineage, object graph and timeline below; the selection is kept when paging, searching and sorting.
+          One row per handling unit; values use the low-level locations of the selected level, except the group
+          “Visits” (V_max and V_map of the settings bar). Tick rows to show their lineage, object graph, timeline and
+          visit traces below; the selection is kept when paging, searching and sorting.
         </Text>
         <HuProfileTable ocelId={ocelId} selected={selected} onSelected={setSelected} />
       </ChartCard>
@@ -170,6 +174,10 @@ const InstancesContent = ({ ocelId }: { ocelId: string }) => {
             />
             <TimelineSettingsRow settings={timelineSettings} onChange={setTimeline} hasHighLevel={profile?.has_high_level ?? false} />
             <HuTimelineChart ocelId={ocelId} handlingUnits={timelineUnits} settings={timelineSettings} />
+          </ChartCard>
+          <ChartCard title="Visit traces" onReset={() => setVisitTraces(DEFAULT_VISIT_TRACES)}>
+            <VisitTracesSettingsRow settings={visitTracesSettings} onChange={setVisitTraces} />
+            <VisitTracesChart ocelId={ocelId} handlingUnits={selected} settings={visitTracesSettings} />
           </ChartCard>
         </>
       )}

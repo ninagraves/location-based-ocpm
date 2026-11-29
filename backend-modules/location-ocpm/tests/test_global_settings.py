@@ -53,16 +53,17 @@ def test_defaults_without_and_with_high_level_locations(context_config):
     plain = example_config()
     assert effective_location_mode(plain, None) == "low"
     assert effective_location_mode(plain, GlobalSettings(location_mode="high")) == "low"
-    assert effective_location_mode(context_config, None) == "high"
+    assert effective_location_mode(context_config, None) == "low"  # default low, also with agg (Nina, 2026-11-29)
+    assert effective_location_mode(context_config, GlobalSettings(location_mode="high")) == "high"
     assert effective_config(plain, None).level == 3
     assert effective_config(plain, None).processing_operations is None  # P = T, shown as the default
 
 
-def test_low_mode_uses_the_identity(context_config):
-    """Low mode: the effective configuration has no high-level locations, so hl^k = loc^k."""
+def test_both_modes_keep_the_high_level_locations(context_config):
+    """Since 2026-11-29 low mode keeps agg in the derivation (the visits need it); the pages pick loc or hl."""
     low = effective_config(context_config, GlobalSettings(location_mode="low"))
-    assert low.high_level_locations is None and low.vehicles == context_config.vehicles
-    assert effective_config(context_config, None).high_level_locations == context_config.high_level_locations
+    high = effective_config(context_config, GlobalSettings(location_mode="high"))
+    assert low == high and low.high_level_locations == context_config.high_level_locations
 
 
 def test_settings_override_level_and_processing(context_config):
@@ -87,7 +88,8 @@ def test_routes_apply_settings_to_every_page(ocel, session, state, context_confi
     assert not get_settings("log", state).configured
     assert routes.apply_config("log", context_config, ocel, session, state).applied
     settings = get_settings("log", state)
-    assert settings.location_mode == "high" and settings.high_level_available and settings.level == 3
+    assert settings.location_mode == "low" and settings.high_level_available and settings.level == 3
+    assert update_settings("log", SettingsUpdate(location_mode="high"), ocel, session, state).applied
 
     # Overview: the filter takes its location mode from the settings bar.
     page_filter = overview_routes.get_page_filter("log", state)
@@ -98,7 +100,7 @@ def test_routes_apply_settings_to_every_page(ocel, session, state, context_confi
     result = update_settings("log", SettingsUpdate(location_mode="low"), ocel, session, state)
     assert result.applied and result.settings.location_mode == "low"
     derivation = routes.current_derivation("log", ocel, session, state)
-    assert not derivation.has_high_level
+    assert derivation.has_high_level  # the derivation keeps agg; the page shows low-level locations
     page_filter = overview_routes.get_page_filter("log", state)
     assert not page_filter.high and key_numbers(derivation, page_filter).locations == 4  # A1, A2, B1, T
     assert routes.get_config("log", state).config == context_config  # the configuration keeps its input
@@ -114,10 +116,12 @@ def test_routes_apply_settings_to_every_page(ocel, session, state, context_confi
 
 def test_switching_back_reuses_the_cached_derivation(ocel, session, state, context_config):
     assert routes.apply_config("log", context_config, ocel, session, state).applied
-    high = routes.current_derivation("log", ocel, session, state)
-    update_settings("log", SettingsUpdate(location_mode="low"), ocel, session, state)
+    level3 = routes.current_derivation("log", ocel, session, state)
     update_settings("log", SettingsUpdate(location_mode="high"), ocel, session, state)
-    assert routes.current_derivation("log", ocel, session, state) is high
+    assert routes.current_derivation("log", ocel, session, state) is level3  # Locations needs no new derivation
+    update_settings("log", SettingsUpdate(level=2), ocel, session, state)
+    update_settings("log", SettingsUpdate(level=3), ocel, session, state)
+    assert routes.current_derivation("log", ocel, session, state) is level3
     assert len(state.recent["log"]) == RECENT_PER_LOG
 
 
@@ -131,12 +135,14 @@ def test_high_without_high_level_locations_is_refused(ocel, session, state):
     assert raised.value.status_code == 422
 
 
-def test_adding_high_level_locations_switches_to_high(ocel, session, state, context_config):
+def test_applying_keeps_the_locations_choice(ocel, session, state, context_config):
+    """Since 2026-11-29 adding high-level locations no longer switches to high (the default is low)."""
     assert routes.apply_config("log", context_config, ocel, session, state).applied
-    update_settings("log", SettingsUpdate(location_mode="low"), ocel, session, state)
-    assert routes.apply_config("log", context_config, ocel, session, state).applied  # unchanged input: stays low
     assert get_settings("log", state).location_mode == "low"
+    update_settings("log", SettingsUpdate(location_mode="high"), ocel, session, state)
+    assert routes.apply_config("log", context_config, ocel, session, state).applied  # unchanged input: stays high
+    assert get_settings("log", state).location_mode == "high"
     assert routes.apply_config("log", example_config(), ocel, session, state).applied
     assert get_settings("log", state).location_mode == "low" and not get_settings("log", state).high_level_available
-    assert routes.apply_config("log", context_config, ocel, session, state).applied  # added again: default high
-    assert get_settings("log", state).location_mode == "high"
+    assert routes.apply_config("log", context_config, ocel, session, state).applied
+    assert get_settings("log", state).location_mode == "high"  # the stored choice applies again

@@ -2,6 +2,8 @@
 // column header), sortable, paginated, with a checkbox per row to select handling units for the charts below. The
 // overview shows counts (easy to sort); clicking a row unfolds it with the names behind the counts (as in the activity
 // profile). A header row names the column groups. The table as shown can be exported as CSV or saved to the session.
+// The group "Visits" (V_max and V_map of the settings bar) appears once the visits are computed in the background;
+// until then the table polls and says so.
 // Documented in docs/pages/instances.md, section "HU profile".
 import { Anchor, Badge, Box, Button, Chip, Group, Loader, Pill, Popover, SimpleGrid, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useDebouncedValue, useElementSize } from "@mantine/hooks";
@@ -14,6 +16,8 @@ import {
   exportHuProfileCsv,
   getHuDetails,
   getHuProfile,
+  getHuVisits,
+  type HuVisits,
   type HuProfilePage,
   type HuProfileRow,
   type ProfileExportRequest,
@@ -35,7 +39,10 @@ import { useScheme } from "./plots";
 const PAGE_SIZES = [10, 25, 50, 100];
 
 /** Column groups that can be shown or hidden, in table order. */
-const GROUPS = ["Lifecycle", "Lineage", "Locations", "MF Profile"] as const;
+const GROUPS = ["Lifecycle", "Lineage", "Locations", "MF Profile", "Visits"] as const;
+
+/** How often the table asks again while the visits are computed (ms). */
+const VISIT_POLL_MS = 1500;
 type Group = (typeof GROUPS)[number];
 
 /** Table state kept per log. */
@@ -151,7 +158,57 @@ const count = (accessor: ProfileFilterColumn, title: string, group: Group, info?
   info,
   render: (r) => num((r as unknown as Record<string, number>)[accessor]),
 });
-/** All columns, in table order: handling unit, Lifecycle, Lineage, Locations, MF Profile. The times per location kind are only in the unfolded row. */
+/** Shown only once the visits are computed (the backend adds the visit columns then). */
+const visitsReady = (p: HuProfilePage | undefined) => p?.visits?.state === "ready";
+/** A visit column (count), shown once the visits are computed. */
+const visitCount = (accessor: ProfileFilterColumn, title: string, info: string): ColumnSpec => ({
+  ...count(accessor, title, "Visits" as Group, info),
+  when: visitsReady,
+});
+
+/** The visit columns (`instances/visit_profile.py`, VISIT_COLUMNS), V_max first, then V_map. */
+const VISIT_SPECS: ColumnSpec[] = [
+  visitCount("n_maximal_visits", "Maximal visits", "|V_max(hu)|: the maximal visits of the handling unit (κ_max, Δ_max of the settings bar)."),
+  visitCount("n_contained_visits", "Contained", "Maximal visits lying inside another maximal visit of the handling unit (e.g. a short visit to B during a visit to A)."),
+  visitCount("n_overlapping_visits", "Overlapping", "Maximal visits overlapping another maximal visit of the handling unit without one containing the other."),
+  visitCount("n_visits", "Visits", "|V_map(hu)|: the final visits after resolving the overlaps with the strategy of the settings bar."),
+  visitCount("n_interrupted_visits", "Interrupted", "Visits of V_map that absorbed an excursion (some relation not at the visit’s location)."),
+  visitCount("n_excursions", "Excursions", "Excursions absorbed by the visits of V_map."),
+  visitCount("n_native", "Native relations", "Relations at their own high-level location within the visits of V_map (conforming relations)."),
+  {
+    accessor: "native_share",
+    title: "Native share",
+    group: "Visits" as Group,
+    format: "share",
+    info: "Share of the relations of V_map at their own high-level location; 100 % if no excursion was absorbed.",
+    render: (r) => (r.native_share == null ? "–" : `${Math.round(r.native_share * 100)} %`),
+    when: visitsReady,
+  },
+  visitCount("n_internal_shifts", "Internal shifts", "Moves between two low-level locations of the same high-level location within a visit."),
+  visitCount("n_external_shifts", "External shifts", "Moves to another high-level location and back within a visit (absorbed excursions)."),
+  visitCount("n_visited_high_levels", "Visited locations", "Distinct high-level locations of the visits of V_map (⊥ not counted)."),
+  visitCount("n_unlocated_visits", "Visits to ⊥", "Visits of V_map to ⊥ (unlocated)."),
+  {
+    accessor: "longest_visit",
+    title: "Longest visit",
+    group: "Visits" as Group,
+    format: "duration",
+    info: "Duration of the longest visit of V_map (entry to exit).",
+    render: (r) => duration(r.longest_visit),
+    when: visitsReady,
+  },
+  {
+    accessor: "main_high_level",
+    title: "Main location",
+    group: "Visits" as Group,
+    format: "text",
+    info: "High-level location of V_map where the handling unit spends the most time.",
+    render: (r) => r.main_high_level ?? "–",
+    when: visitsReady,
+  },
+];
+
+/** All columns, in table order: handling unit, Lifecycle, Lineage, Locations, MF Profile, Visits. The times per location kind are only in the unfolded row. */
 const COLUMNS: ColumnSpec[] = [
   { accessor: "hu", title: "Handling unit", group: "Handling unit", format: "text" },
   { accessor: "object_type", title: "Object type", group: "Handling unit", format: "text" },
@@ -222,6 +279,7 @@ const COLUMNS: ColumnSpec[] = [
     render: (r) => (r.connectedness == null ? "–" : `${Math.round(r.connectedness * 100)} %`),
   },
   count("n_co_handled", "Co-handled HUs", "MF Profile", "Other handling units in the shared events (transformation events left out)."),
+  ...VISIT_SPECS,
 ];
 
 /** The shown columns (groups switched on, columns the log has). */
@@ -395,7 +453,69 @@ const HuDetailsPanel = ({
         </Line>
       </Stack>
       <TimeParts row={row} page={page} scheme={scheme} />
+      <VisitParts ocelId={ocelId} hu={hu} page={page} />
     </SimpleGrid>
+  );
+};
+
+/** A visit as "A: e3 → e11", ⊥ for an unlocated visit. */
+const visitText = (v: { high_level?: string | null; first_event: string; last_event: string }) =>
+  `${v.high_level ?? "⊥"}: ${v.first_event}${v.first_event === v.last_event ? "" : ` → ${v.last_event}`}`;
+
+/**
+ * Part "Visits" of the unfolded row: the visits of V_map (resolved) with their times, excursions and shifts, and the
+ * maximal visits of V_max with what they are contained in or overlap.
+ */
+const VisitParts = ({ ocelId, hu, page }: { ocelId: string; hu: string; page: HuProfilePage | undefined }) => {
+  const ready = visitsReady(page);
+  const { data, error } = useQuery<HuVisits>({
+    queryKey: ["locationBasedOcpm", "instances", "visits", ocelId, hu, page?.visits?.key],
+    queryFn: ({ signal }) => getHuVisits(ocelId, { hu }, undefined, signal),
+    enabled: ready,
+  });
+  if (!ready) return <Text size="xs" c="dimmed">Visits: being computed…</Text>;
+  if (error) return <Text size="xs" c="red">{errorText(error)}</Text>;
+  if (!data) return <Loader size="xs" />;
+  const byId = new Map(data.maximal.map((m, i) => [m.visit_id, `m${i + 1}`]));
+  return (
+    <>
+      <Stack gap={2}>
+        <Text size="xs" fw={600}>Visits V_map ({data.resolved.length})</Text>
+        {data.resolved.length ? (
+          data.resolved.map((v, i) => (
+            <Line key={v.visit_id} label={`v${i + 1} · ${duration(v.duration)}`}>
+              <Tooltip
+                withinPortal
+                multiline
+                w={320}
+                label={`${stamp(v.entry_time)} to ${stamp(v.exit_time)} · ${v.kind ?? ""} · locations ${v.locations?.map((l) => l ?? "⊥").join(", ")} · from maximal visit ${byId.get(v.maximal_visit_id ?? -1) ?? "–"}`}
+              >
+                <span>
+                  {visitText(v)}
+                  {` · ${v.n_at_location}/${v.n_relations} native`}
+                  {v.n_excursions ? ` · ${v.n_excursions} excursion${v.n_excursions === 1 ? "" : "s"}` : ""}
+                  {v.n_internal_shifts ? ` · ${v.n_internal_shifts} int.` : ""}
+                  {v.n_external_shifts ? ` · ${v.n_external_shifts} ext.` : ""}
+                </span>
+              </Tooltip>
+            </Line>
+          ))
+        ) : (
+          <Text size="xs" c="dimmed">no visits</Text>
+        )}
+      </Stack>
+      <Stack gap={2}>
+        <Text size="xs" fw={600}>Maximal visits V_max ({data.maximal.length})</Text>
+        {data.maximal.map((m, i) => (
+          <Line key={m.visit_id} label={`m${i + 1}`}>
+            {visitText(m)}
+            {m.interrupted ? " · interrupted" : ""}
+            {m.contained_in?.length ? ` · in ${m.contained_in.map((id) => byId.get(id)).join(", ")}` : ""}
+            {m.overlaps?.length ? ` · overlaps ${m.overlaps.map((id) => byId.get(id)).join(", ")}` : ""}
+          </Line>
+        ))}
+      </Stack>
+    </>
   );
 };
 
@@ -523,7 +643,7 @@ const ExportButtons = ({ ocelId, request }: { ocelId: string; request: ProfileEx
  */
 export const HuProfileTable = ({ ocelId, selected, onSelected }: { ocelId: string; selected: string[]; onSelected: (ids: string[]) => void }) => {
   const scheme = useScheme();
-  const [stored, setStored] = usePageState<TableState>(`instances.table.v2.${ocelId}`, DEFAULT_TABLE);
+  const [stored, setStored] = usePageState<TableState>(`instances.table.v3.${ocelId}`, DEFAULT_TABLE);
   const state = { ...DEFAULT_TABLE, ...stored };
   const set = (change: Partial<TableState>) => setStored((s) => ({ ...DEFAULT_TABLE, ...s, ...change }));
   const setFilter = (column: ProfileFilterColumn, filter: ProfileFilter | undefined) =>
@@ -549,6 +669,8 @@ export const HuProfileTable = ({ ocelId, selected, onSelected }: { ocelId: strin
     queryKey: ["locationBasedOcpm", "instances", "profile", ocelId, query],
     queryFn: ({ signal }) => getHuProfile(ocelId, query, undefined, undefined, signal),
     placeholderData: keepPreviousData,
+    // While the visits are computed in the background, ask again until the visit columns are there.
+    refetchInterval: (q) => (q.state.data?.visits?.state === "running" ? VISIT_POLL_MS : false),
   });
   const specs = useMemo(() => shownColumns(state.groups, data), [state.groups, data]);
   const groups = columnGroups(specs, data, scheme, state.filters, setFilter);
@@ -611,6 +733,16 @@ export const HuProfileTable = ({ ocelId, selected, onSelected }: { ocelId: strin
         </Group>
       )}
       {state.groups.includes("Lifecycle") && <TimeLegend scheme={scheme} />}
+      {state.groups.includes("Visits") && data && !visitsReady(data) && (
+        <Group gap={6}>
+          {data.visits?.state === "running" && <Loader size={12} />}
+          <Text size="xs" c={data.visits?.state === "failed" ? "red" : "dimmed"}>
+            {data.visits?.state === "failed"
+              ? `The visits could not be computed: ${data.visits.error}`
+              : "The visit columns appear as soon as the visits are computed (in the background)."}
+          </Text>
+        </Group>
+      )}
       {error ? (
         <Text size="sm" c="red">{errorText(error)}</Text>
       ) : (

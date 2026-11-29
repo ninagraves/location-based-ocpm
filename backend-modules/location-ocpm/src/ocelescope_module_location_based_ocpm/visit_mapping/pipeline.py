@@ -6,6 +6,7 @@ The evaluation metrics of a mapping set and the comparison of strategies by them
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 
 import polars as pl
 
@@ -73,6 +74,7 @@ def derive_mapping_set(
     storage_units: Collection[str] = (),
     ignore_vehicles: bool = False,
     count_timestamps: bool = False,
+    max_excursion_duration: timedelta | None = None,
 ) -> MappingAnalysis:
     """V_max and V_map, in one call.
 
@@ -90,6 +92,7 @@ def derive_mapping_set(
             n_storage_stay_relations).
         ignore_vehicles: DD-V2 for the maximal visits.
         count_timestamps: DD-V1 for the maximal visits: κ limits distinct timestamps instead of events.
+        max_excursion_duration: Δ_max for the maximal visits, only in addition to κ; None = no limit.
 
     Returns:
         MappingAnalysis: All frames, collected.
@@ -102,6 +105,7 @@ def derive_mapping_set(
         vehicles,
         ignore_vehicles,
         processing,
+        max_excursion_duration=max_excursion_duration,
         count_timestamps=count_timestamps,
     )
     rel = add_mapping_inputs(rel, vehicles, processing, location)

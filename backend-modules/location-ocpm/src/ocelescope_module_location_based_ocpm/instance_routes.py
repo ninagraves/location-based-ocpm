@@ -2,6 +2,9 @@
 
 The HU profile of a log is cached (small LRU per process), keyed by the cache key of the current derivation,
 so that paging, sorting and searching the table only rerun the cheap query step.
+The visit columns (V_max and V_map of the settings bar) join the profile as soon as the background computation of
+the visits is done (`visit_jobs.ready_visits`); until then the page reports the visit status, filters on visit
+columns wait and sorting by one falls back to hu. The joined profile is cached by derivation key and visit key.
 """
 
 import math
@@ -15,6 +18,7 @@ from ocelescope.resource.default.ocel_mapping import OCELMapping
 from ocelescope_backend.app.dependencies import ApiOcel, ApiSession
 from pydantic import BaseModel, Field, field_validator
 
+from ocelescope_module_location_based_ocpm import visit_jobs
 from ocelescope_module_location_based_ocpm.configuration_routes import (
     CurrentDerivation,
     State,
@@ -38,6 +42,7 @@ from ocelescope_module_location_based_ocpm.instances.profile import (
     FILTERABLE,
     SORTABLE,
     ColumnFilter,
+    available_filters,
     column_info,
     export_frame,
     hu_details,
@@ -45,13 +50,16 @@ from ocelescope_module_location_based_ocpm.instances.profile import (
     query_profile,
     query_rows,
     sort_rows,
+    with_visit_columns,
 )
+from ocelescope_module_location_based_ocpm.instances.visit_profile import visit_profile
 from ocelescope_module_location_based_ocpm.instances.traces import object_traces
 from ocelescope_module_location_based_ocpm.lineage.lineage import Direction
 from ocelescope_module_location_based_ocpm.timeline.object_timeline import (
     MAX_HANDLING_UNITS,
     TimelineAxis,
 )
+from ocelescope_module_location_based_ocpm.visit_jobs import VisitStatus
 
 router = APIRouter()
 
@@ -90,6 +98,37 @@ def cached_profile(key: str, derivation: Derivation) -> pl.DataFrame:
         old, _ = _profiles.popitem(last=False)
         _column_infos.pop(old, None)
     return profile
+
+
+def profile_for_page(ocel_id: str, derivation: Derivation, state) -> tuple[str, pl.DataFrame, VisitStatus]:
+    """The profile the table shows: with the visit columns if the visits are computed, else without.
+
+    Never waits for the visits (it starts them if needed).
+
+    Args:
+        ocel_id: Id of the log.
+        derivation: The current derivation.
+        state: The module state.
+
+    Returns:
+        tuple[str, pl.DataFrame, VisitStatus]: Cache key of the shown profile (derivation key, plus visit key once
+        the visits are joined), the profile and the visit status.
+    """
+    key = state.cache[ocel_id].key
+    profile = cached_profile(key, derivation)
+    status = visit_jobs.visit_status(state, ocel_id)
+    results = visit_jobs.ready_visits(state, ocel_id) if status.state == "ready" else None
+    if results is None:
+        return key, profile, status
+    joined_key = f"{key}|{status.key}"
+    if joined_key in _profiles:
+        _profiles.move_to_end(joined_key)
+        return joined_key, _profiles[joined_key], status
+    _profiles[joined_key] = with_visit_columns(profile, visit_profile(results.maximal, results.resolved))
+    while len(_profiles) > CACHE_SIZE:
+        old, _ = _profiles.popitem(last=False)
+        _column_infos.pop(old, None)
+    return joined_key, _profiles[joined_key], status
 
 
 def cached_column_info(key: str, profile: pl.DataFrame) -> list[dict]:
@@ -149,6 +188,21 @@ class HuProfileRow(BaseModel):
     time_storage: float = 0
     time_other: float = 0
     time_unlocated: float = 0
+    # Visit columns (`instances.visit_profile.VISIT_COLUMNS`); None until the visits are computed.
+    n_maximal_visits: int | None = None
+    n_contained_visits: int | None = None
+    n_overlapping_visits: int | None = None
+    n_visits: int | None = None
+    n_interrupted_visits: int | None = None
+    n_excursions: int | None = None
+    n_native: int | None = None
+    native_share: float | None = None
+    n_internal_shifts: int | None = None
+    n_external_shifts: int | None = None
+    n_visited_high_levels: int | None = None
+    n_unlocated_visits: int | None = None
+    longest_visit: float | None = None
+    main_high_level: str | None = None
 
     @field_validator("generations_up", "generations_down", mode="before")
     @classmethod
@@ -178,6 +232,7 @@ class HuProfilePage(BaseModel):
         has_high_level: True if high-level locations are configured.
         has_vehicles: True if vehicles are configured.
         has_storage: True if storage units are configured.
+        visits: State of the visits; the visit columns are in the rows once it is "ready".
     """
 
     rows: list[HuProfileRow]
@@ -187,6 +242,7 @@ class HuProfilePage(BaseModel):
     has_high_level: bool
     has_vehicles: bool
     has_storage: bool
+    visits: VisitStatus
 
 
 class ProfileFilter(BaseModel):
@@ -238,24 +294,33 @@ class SavedResource(BaseModel):
     rows: int
 
 
-def _filters(query: ProfileQuery) -> list[ColumnFilter]:
-    """The column filters of a query as `ColumnFilter`s.
+def _filters(query: ProfileQuery, profile: pl.DataFrame) -> list[ColumnFilter]:
+    """The column filters of a query as `ColumnFilter`s, without those on columns the profile does not have yet.
 
     Args:
         query: The query.
+        profile: The shown profile (`profile_for_page`).
 
     Returns:
         list[ColumnFilter]: Its filters.
     """
-    return [ColumnFilter(**f.model_dump()) for f in query.filters]
+    return available_filters(profile, [ColumnFilter(**f.model_dump()) for f in query.filters])
 
 
-def _shown_rows(key: str, derivation: Derivation, request: ProfileExportRequest) -> pl.DataFrame:
+def _sort_column(query: ProfileQuery, profile: pl.DataFrame) -> str:
+    """The sort column of a query; hu while the column is not in the profile yet (a visit column)."""
+    return query.sort_by if query.sort_by in profile.columns else "hu"
+
+
+def _shown_rows(ocel_id: str, derivation: Derivation, state, request: ProfileExportRequest) -> pl.DataFrame:
     """All rows matching the request, sorted, with the shown columns (the folded table as shown).
 
+    Visit columns are left out while the visits are computed.
+
     Args:
-        key: Cache key of the derivation.
+        ocel_id: Id of the log.
         derivation: The derivation.
+        state: The module state.
         request: Search, filters, sorting and shown columns.
 
     Returns:
@@ -264,10 +329,11 @@ def _shown_rows(key: str, derivation: Derivation, request: ProfileExportRequest)
     Raises:
         HTTPException: 422 if a column cannot be filtered, sorted or exported.
     """
-    profile = cached_profile(key, derivation)
+    _, profile, _ = profile_for_page(ocel_id, derivation, state)
     try:
-        rows = sort_rows(query_rows(profile, request.search, _filters(request)), request.sort_by, request.descending)
-        return export_frame(rows, request.columns)
+        rows = query_rows(profile, request.search, _filters(request, profile))
+        rows = sort_rows(rows, _sort_column(request, profile), request.descending)
+        return export_frame(rows, [col for col in request.columns if col in profile.columns])
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
@@ -275,11 +341,17 @@ def _shown_rows(key: str, derivation: Derivation, request: ProfileExportRequest)
 @router.post("/{ocel_id}/instances/profile", operation_id="getHuProfile")
 def get_hu_profile(ocel_id: str, derivation: CurrentDerivation, state: State, query: ProfileQuery) -> HuProfilePage:
     """A page of the HU profile, searched, filtered by column and sorted."""
-    key = state.cache[ocel_id].key
-    profile = cached_profile(key, derivation)
+    key, profile, status = profile_for_page(ocel_id, derivation, state)
     try:
         page, total = query_profile(
-            profile, query.search, (), query.sort_by, query.descending, query.offset, query.limit, _filters(query)
+            profile,
+            query.search,
+            (),
+            _sort_column(query, profile),
+            query.descending,
+            query.offset,
+            query.limit,
+            _filters(query, profile),
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
@@ -292,6 +364,7 @@ def get_hu_profile(ocel_id: str, derivation: CurrentDerivation, state: State, qu
         has_high_level=derivation.has_high_level,
         has_vehicles=bool(derivation.context.vehicles),
         has_storage=bool(derivation.context.storage_units),
+        visits=status,
     )
 
 
@@ -300,7 +373,7 @@ def export_hu_profile_csv(
     ocel_id: str, derivation: CurrentDerivation, state: State, request: ProfileExportRequest
 ) -> ProfileCsv:
     """The table as shown (all matching rows, shown columns, folded) as CSV text."""
-    frame = _shown_rows(state.cache[ocel_id].key, derivation, request)
+    frame = _shown_rows(ocel_id, derivation, state, request)
     return ProfileCsv(file_name="hu_profile.csv", content=frame.write_csv(), rows=frame.height)
 
 
@@ -313,7 +386,7 @@ def save_hu_profile(
     The handling units are its objects (column ocel:oid), the shown columns its values; events, e2o and o2o stay
     empty.
     """
-    frame = _shown_rows(state.cache[ocel_id].key, derivation, request).rename({"hu": "ocel:oid"})
+    frame = _shown_rows(ocel_id, derivation, state, request).rename({"hu": "ocel:oid"})
     mapping = OCELMapping()
     mapping.objects = frame
     name = request.name.strip() or "HU profile"

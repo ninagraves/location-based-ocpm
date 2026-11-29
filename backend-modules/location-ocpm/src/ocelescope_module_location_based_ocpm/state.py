@@ -11,13 +11,14 @@ Documented in docs/hosting/state-and-caching.md.
 import hashlib
 import io
 from collections.abc import Iterable
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 import polars as pl
 
 from ocelescope_module_location_based_ocpm.derivation.config import DerivationConfig
 from ocelescope_module_location_based_ocpm.derivation.pipeline import Derivation
-from ocelescope_module_location_based_ocpm.global_settings import GlobalSettings
+from ocelescope_module_location_based_ocpm.global_settings import GlobalSettings, VisitSettings
 
 #: Derivations kept per log (the current one and the one before), so that switching a setting of the settings bar
 #: back (e.g. Locations: high -> low -> high) does not derive again. Each one holds all level columns of the log.
@@ -53,6 +54,25 @@ class CachedDerivation:
 
 
 @dataclass
+class VisitJob:
+    """The visits of one derivation under one set of visit settings, computed in the background (`visit_jobs.py`).
+
+    Attributes:
+        key: Cache key: the derivation's key and the visit settings (`visit_jobs.visit_key`).
+        derivation_key: Cache key of the derivation the visits are computed from.
+        settings: The visit settings.
+        future: Resolves to `visit_jobs.VisitResults` (or raises the error of the computation).
+        started: Start time (`time.monotonic()`).
+    """
+
+    key: str
+    derivation_key: str
+    settings: VisitSettings
+    future: Future
+    started: float
+
+
+@dataclass
 class ModuleState:
     """Everything the module keeps per session.
 
@@ -64,6 +84,7 @@ class ModuleState:
         cache: Current derivation per log id, i.e. the one of the effective configuration
             (`global_settings.effective_config`).
         recent: Per log id the last `RECENT_PER_LOG` derivations, newest first (including the current one).
+        visit_jobs: Per log id the last `RECENT_PER_LOG` visit computations, newest first (`visit_jobs.py`).
     """
 
     tables: dict[str, UploadedTable] = field(default_factory=dict)
@@ -71,6 +92,7 @@ class ModuleState:
     settings: dict[str, GlobalSettings] = field(default_factory=dict)
     cache: dict[str, CachedDerivation] = field(default_factory=dict)
     recent: dict[str, list[CachedDerivation]] = field(default_factory=dict)
+    visit_jobs: dict[str, list[VisitJob]] = field(default_factory=dict)
 
     def remember(self, ocel_id: str, cached: CachedDerivation) -> None:
         """Make a derivation the current one of a log and keep it among its recent ones.
