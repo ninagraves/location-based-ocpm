@@ -5,7 +5,7 @@
 // graph, a location graph whose nodes are the location runs of the handling units (consecutive events at the same
 // location, `dfg/location_runs.py`) at loc^k or hl^k, or the graph of the visit-location sequences of V_map (the former
 // page "Location graph", merged into this one on Nina's decision); each keeps its own settings. In the location graphs
-// a click on a location shows the DFG of its visits, example traces and its profile below (`LocationInspector`).
+// a click on a location shows the DFG of its visits, its profile and example visits below (`LocationInspector`).
 // Documented in docs/pages/directly-follows-graph.md.
 import { SegmentedControl, Stack, Tooltip } from "@mantine/core";
 import { useCallback } from "react";
@@ -20,7 +20,7 @@ import { useGlobalSettings } from "../lib/settings";
 
 /** Hover text of the switch "Nodes". */
 const NODES_INFO =
-  "Activities: one node per activity. Locations: one node per (low-level) location. High-level locations: one node per high-level location (only if high-level locations are configured). Consecutive events of a handling unit at the same location form one node occurrence, ⊥ = unlocated. Only handling units have locations, so only their object types are shown; event categories do not apply. The choice here is independent of the settings bar’s Locations switch. Visits: one node per location of the visits of the settings bar (row “Visits”), every handling unit’s trace as the sequence of the locations of its visits V_map. In the location graphs, click a location for the DFG of its visits, example traces and its profile below. Each graph keeps its own settings.";
+  "Activities: one node per activity. Locations: one node per (low-level) location. High-level locations: one node per high-level location (only if high-level locations are configured). Consecutive events of a handling unit at the same location form one node occurrence, ⊥ = unlocated. Only handling units have locations, so only their object types are shown; event categories do not apply. The choice here is independent of the settings bar’s Locations switch. Visits: one node per location of the visits of the settings bar (row “Visits”), every handling unit’s trace as the sequence of the locations of its visits V_map. In the location graphs, click a location for the DFG of its visits, its profile and example visits below. Each graph keeps its own settings.";
 
 /** Page state key prefix and file name of each kind of node (the activity graph keeps its old keys). */
 const NODE_KEYS: Record<Exclude<DfgNodes, "visits">, { state: string; sidebar: string; view: string; file?: string }> = {

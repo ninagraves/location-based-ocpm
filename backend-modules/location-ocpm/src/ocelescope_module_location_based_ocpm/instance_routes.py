@@ -690,6 +690,8 @@ class ObjectTrace(BaseModel):
     object_type: str | None = None
     n_events: int
     events: list[TraceEvent]
+    #: Shown below the row name instead of the object type (example visits: the visit, e.g. "c1 · v2").
+    subtitle: str | None = None
 
 
 class TraceCategory(BaseModel):

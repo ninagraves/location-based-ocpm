@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -135,32 +135,57 @@ def visit_inputs(derivation: Derivation, settings: VisitSettings) -> VisitInputs
 class VisitResults:
     """V_max and V_map of a derivation under visit settings.
 
+    The analysis of V_max (`maximal`) is computed on first use, not with the visits (Nina, 2026-11-30: too slow): only
+    the Visits page, the instance page's visit columns and the DuckDB file need it, the location graph does not.
+
     Attributes:
         settings: The visit settings.
         inputs: The inputs used (`visit_inputs`).
         mapping: `visit_mapping.pipeline.derive_mapping_set` (relations with positions, V_max, V_map).
-        maximal: Properties, shifts, excursions etc. of V_max (`visits.pipeline.analyse_visit_set`).
-        resolved: The same for V_map.
-        seconds: Computing time.
-        store: The DuckDB file (`write_store`); None if it could not be written.
+        resolved: Properties, shifts, excursions etc. of V_map (`visit_mapping.pipeline.analyse_mapping`).
+        seconds: Computing time (without the analysis of V_max).
+        store: The DuckDB file (`write_store`, written after the visits are ready); None until then or if it could not
+            be written.
     """
 
     settings: VisitSettings
     inputs: VisitInputs
     mapping: MappingAnalysis
-    maximal: VisitAnalysis
     resolved: VisitAnalysis
     seconds: float
     store: Path | None = None
+    #: The background writing of `store` (`_write_store_later`); wait on it for the file.
+    store_written: Future | None = field(default=None, repr=False)
+    _maximal: VisitAnalysis | None = field(default=None, repr=False)
+    _maximal_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @property
     def location(self) -> str:
         """Column of ℓ in the relations."""
         return self.inputs.location
 
+    @property
+    def maximal(self) -> VisitAnalysis:
+        """Properties, shifts, excursions etc. of V_max (`visits.pipeline.analyse_visit_set`), computed once on first use."""
+        with self._maximal_lock:
+            if self._maximal is None:
+                self._maximal = analyse_visit_set(self.mapping.relations, self.mapping.maximal_visits, **_analysis_args(self.inputs))
+            return self._maximal
+
+
+def _analysis_args(inputs: VisitInputs) -> dict:
+    """The keyword arguments of `analyse_visit_set` / `analyse_mapping` for the inputs (no waiting times)."""
+    return dict(
+        location=inputs.location,
+        vehicles=inputs.vehicles,
+        processing=list(inputs.processing),
+        storage_units=inputs.storage_units,
+        with_waiting_times=False,
+    )
+
 
 def compute_visits(derivation: Derivation, settings: VisitSettings) -> VisitResults:
-    """V_max and V_map with everything defined for visit sets (without waiting times).
+    """V_max and V_map with everything defined for V_map (without waiting times; V_max is analysed on first use).
 
     Args:
         derivation: The derivation (no blocking errors).
@@ -183,16 +208,8 @@ def compute_visits(derivation: Derivation, settings: VisitSettings) -> VisitResu
         count_timestamps=settings.count_timestamps,
         max_excursion_duration=settings.max_excursion.limit(),
     )
-    common = dict(
-        location=inputs.location,
-        vehicles=inputs.vehicles,
-        processing=list(inputs.processing),
-        storage_units=inputs.storage_units,
-        with_waiting_times=False,
-    )
-    maximal = analyse_visit_set(mapping.relations, mapping.maximal_visits, **common)
-    resolved = analyse_mapping(mapping, **common)
-    return VisitResults(settings, inputs, mapping, maximal, resolved, time.monotonic() - start)
+    resolved = analyse_mapping(mapping, **_analysis_args(inputs))
+    return VisitResults(settings, inputs, mapping, resolved, time.monotonic() - start)
 
 
 # region DuckDB store
@@ -304,13 +321,28 @@ def visit_key(derivation_key: str, settings: VisitSettings) -> str:
     return hashlib.sha256(f"{derivation_key}|{settings.model_dump_json()}".encode()).hexdigest()
 
 
+#: One background thread for the DuckDB files, so that writing them never delays the next visits.
+STORE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="visit-store")
+
+
+def _write_store_later(results: VisitResults, key: str) -> Future:
+    """Write the DuckDB file in the background once the visits are ready (a failed write leaves `store` None)."""
+
+    def write() -> Path | None:
+        try:
+            results.store = write_store(results, STORE_DIR / f"{key}.duckdb")
+        except Exception:  # the file is an extra; the pages work without it
+            results.store = None
+        return results.store
+
+    return STORE_EXECUTOR.submit(write)
+
+
 def _run(derivation: Derivation, settings: VisitSettings, key: str) -> VisitResults:
-    """The job: compute the visits and write the DuckDB file (a failed write leaves `store` None)."""
+    """The job: compute the visits; the DuckDB file follows in the background (`_write_store_later`), so the pages
+    get the visits about 5 s earlier on a 1M-relation log."""
     results = compute_visits(derivation, settings)
-    try:
-        results.store = write_store(results, STORE_DIR / f"{key}.duckdb")
-    except Exception:  # the file is an extra; the pages work without it
-        results.store = None
+    results.store_written = _write_store_later(results, key)
     return results
 
 

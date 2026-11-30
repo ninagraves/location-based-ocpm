@@ -253,6 +253,10 @@ export function DfgWorkbench<G extends DirectlyFollowsGraph>({
   const arcs = useMemo(() => arcSettings(applied), [applied]);
   const data = useMemo(() => (base ? applyArcSettings(base, arcs) : undefined), [base, arcs]);
   options.current = data?.activity_options ?? [];
+  // Object type colours from the module-wide order, the same on every page (Nina, 2026-11-23): handling-unit types
+  // get the signature colours first, the other types paler colours (Nina, 2026-11-15).
+  // Downloads are always light (white background), so they get the light colours (Nina, 2026-11-23).
+  const { colours, exportColours } = useObjectTypeColours(ocelId, true);
   // Location nodes (Nina, 2026-11-29): medians and badges in the nodes (a new layout when they change) and the heatmap
   // fill (no new layout).
   const decoration = useMemo(() => {
@@ -266,12 +270,8 @@ export function DfgWorkbench<G extends DirectlyFollowsGraph>({
       hover: statHover(stats.get(activity)),
     });
     const by = effectiveColourBy(data, applied.colourBy);
-    return { decorate, key: JSON.stringify(texts), fills: nodeFills(data, by), legend: colourLegend(by) };
-  }, [data, applied.nodeTexts, applied.colourBy]);
-  // Object type colours from the module-wide order, the same on every page (Nina, 2026-11-23): handling-unit types
-  // get the signature colours first, the other types paler colours (Nina, 2026-11-15).
-  // Downloads are always light (white background), so they get the light colours (Nina, 2026-11-23).
-  const { colours, exportColours } = useObjectTypeColours(ocelId, true);
+    return { decorate, key: JSON.stringify(texts), fills: nodeFills(data, by, colours.values()), legend: colourLegend(by) };
+  }, [data, applied.nodeTexts, applied.colourBy, colours]);
 
   // The sidebar's checkboxes show the current selection while the graph still shows the applied one.
   const sidebarGraph = useMemo(

@@ -5,7 +5,7 @@
 // the DFG page project the traces (all selected by default). Documented in docs/pages/instances.md, section "Object traces".
 import { Alert, Box, Checkbox, Group, Loader, ScrollArea, Stack, Text, Tooltip } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { memo, useMemo } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import { getObjectTraces, type ObjectTrace, type ObjectTracesResponse, type TraceEvent } from "../api/locationBasedOcpm";
 import { textWidth } from "../lib/dfgLayout";
 import { errorText } from "../lib/errors";
@@ -26,7 +26,7 @@ export type ObjectTracesSettings = {
 export const DEFAULT_OBJECT_TRACES: ObjectTracesSettings = { excluded: [], alignShared: false };
 
 /** Sizes in pixels: chevron height, depth of its point, padding, gap between chevrons, circles. */
-const SIZE = { height: 56, point: 11, padX: 8, gap: 2, font: 11, circle: 9, circleGap: 3, minWidth: 54, label: 120 };
+const SIZE = { height: 56, point: 11, padX: 8, gap: 2, font: 11, circle: 9, circleGap: 3, minWidth: 54, label: 150 };
 /** Circles drawn on a chevron at most (the rest as "+ n"). */
 const MAX_CIRCLES = 10;
 /** Other objects listed in the hover of a chevron at most. */
@@ -255,14 +255,14 @@ const TraceRow = ({
     <Box style={{ width: SIZE.label, flexShrink: 0, position: "sticky", left: 0, zIndex: 1, background: "var(--mantine-color-body)" }}>
       <Group gap={6} wrap="nowrap">
         <Box style={{ width: 10, height: 10, borderRadius: 5, background: colours.get(trace.object_type ?? ""), flexShrink: 0 }} />
-        <Tooltip label="Double-click to unselect" withinPortal openDelay={400}>
+        <Tooltip label={onToggle ? "Double-click to unselect" : trace.hu} withinPortal openDelay={400}>
           <Text fz={12} fw={700} truncate onDoubleClick={() => onToggle?.(trace.hu)} style={{ cursor: onToggle ? "pointer" : undefined }}>
             {trace.hu}
           </Text>
         </Tooltip>
       </Group>
       <Text fz={10} c="dimmed" truncate>
-        {`${trace.object_type ?? "?"} · ${trace.events.length === trace.n_events ? `${num(trace.n_events)} events` : `${num(trace.events.length)} of ${num(trace.n_events)} events`}`}
+        {`${trace.subtitle ?? trace.object_type ?? "?"} · ${trace.events.length === trace.n_events ? `${num(trace.n_events)} events` : `${num(trace.events.length)} of ${num(trace.n_events)} events`}`}
       </Text>
     </Box>
     {trace.events.length === 0 ? (
@@ -337,6 +337,70 @@ const TypeLegend = ({ traces, colours }: { traces: ObjectTrace[]; colours: Map<s
 };
 
 /**
+ * Event category chips, "Align shared events", legend and one row of chevrons per trace, for traces fetched elsewhere
+ * (the instance page's object traces, the example visits of the DFG and Visits pages).
+ *
+ * @param data The traces, their categories and notes (null while loading).
+ * @param description The line below the controls.
+ */
+export const TracesView = ({
+  data,
+  isFetching,
+  colours,
+  settings,
+  onChange,
+  onToggle,
+  description,
+  extraControls,
+}: {
+  data: Pick<ObjectTracesResponse, "traces" | "categories" | "notes"> | null | undefined;
+  isFetching?: boolean;
+  colours: Map<string, string>;
+  settings: ObjectTracesSettings;
+  onChange: (s: ObjectTracesSettings) => void;
+  onToggle?: (hu: string) => void;
+  description: ReactNode;
+  extraControls?: ReactNode;
+}) => {
+  const labels = useMemo(() => new Map((data?.categories ?? []).map((c) => [c.key, c.label])), [data]);
+  const columns = useMemo(() => (settings.alignShared && data ? alignColumns(data.traces) : null), [settings.alignShared, data]);
+  return (
+    <Stack gap="sm">
+      <Group gap="md" align="center">
+        {extraControls}
+        {data && (
+          <CategoryChips categories={data.categories} excluded={settings.excluded} onChange={(excluded) => onChange({ ...settings, excluded })} info={CATEGORIES_INFO} />
+        )}
+        <Tooltip
+          label="Every event in one column across the rows, so an event shared by several rows sits directly beneath itself; rows keep their order and get gaps where they skip events. Off: every row packed from the left."
+          multiline
+          w={320}
+          withinPortal
+        >
+          <Checkbox size="xs" label="Align shared events" checked={settings.alignShared} onChange={(e) => onChange({ ...settings, alignShared: e.currentTarget.checked })} />
+        </Tooltip>
+      </Group>
+      <Text fz={11} lh={1.3} c="dimmed">{description}</Text>
+      {!data ? (
+        <Loader size="sm" />
+      ) : (
+        <>
+          {data.notes.length > 0 && <Text size="xs" c="dimmed">{data.notes.join(" ")}</Text>}
+          <TypeLegend traces={data.traces} colours={colours} />
+          <ScrollArea type="auto" offsetScrollbars style={{ opacity: isFetching ? 0.6 : 1 }}>
+            <Stack gap={8} pb={4}>
+              {data.traces.map((t) => (
+                <TraceRow key={t.hu} trace={t} colours={colours} labels={labels} columns={columns} onToggle={onToggle} />
+              ))}
+            </Stack>
+          </ScrollArea>
+        </>
+      )}
+    </Stack>
+  );
+};
+
+/**
  * The object traces card's content: event category chips, legend and one row per selected handling unit.
  *
  * @param ocelId The log.
@@ -362,47 +426,23 @@ export const ObjectTracesChart = ({
   onToggle?: (hu: string) => void;
 }) => {
   const query = useObjectTraces(ocelId, handlingUnits, settings.excluded);
-  const data = query.data;
-  const labels = useMemo(() => new Map((data?.categories ?? []).map((c) => [c.key, c.label])), [data]);
-  const columns = useMemo(() => (settings.alignShared && data ? alignColumns(data.traces) : null), [settings.alignShared, data]);
+  if (query.isError) return <Alert color="red">{errorText(query.error)}</Alert>;
   return (
-    <Stack gap="sm">
-      <Group gap="md" align="center">
-        {data && (
-          <CategoryChips categories={data.categories} excluded={settings.excluded} onChange={(excluded) => onChange({ ...settings, excluded })} info={CATEGORIES_INFO} />
-        )}
-        <Tooltip
-          label="Every event in one column across the rows, so an event shared by several selected handling units sits directly beneath itself; rows keep their order and get gaps where they skip events. Off: every row packed from the left."
-          multiline
-          w={320}
-          withinPortal
-        >
-          <Checkbox size="xs" label="Align shared events" checked={settings.alignShared} onChange={(e) => onChange({ ...settings, alignShared: e.currentTarget.checked })} />
-        </Tooltip>
-      </Group>
-      <Text fz={11} lh={1.3} c="dimmed">
-        One row per selected handling unit, its events from left to right in trace order (time, then the tie order of the HU profile) ·
-        chevron: event with its id and activity · small circle: another object of the event, in the colour of its object type (thick border:
-        a selected handling unit) · hover a chevron for the event, its timestamp, location, categories and objects, a
-        circle for its object · double-click a handling unit's circle to select or unselect it, a row's name to unselect it
-      </Text>
-      {query.isError ? (
-        <Alert color="red">{errorText(query.error)}</Alert>
-      ) : !data ? (
-        <Loader size="sm" />
-      ) : (
+    <TracesView
+      data={query.data}
+      isFetching={query.isFetching}
+      colours={colours}
+      settings={settings}
+      onChange={onChange}
+      onToggle={onToggle}
+      description={
         <>
-          {data.notes.length > 0 && <Text size="xs" c="dimmed">{data.notes.join(" ")}</Text>}
-          <TypeLegend traces={data.traces} colours={colours} />
-          <ScrollArea type="auto" offsetScrollbars style={{ opacity: query.isFetching ? 0.6 : 1 }}>
-            <Stack gap={8} pb={4}>
-              {data.traces.map((t) => (
-                <TraceRow key={t.hu} trace={t} colours={colours} labels={labels} columns={columns} onToggle={onToggle} />
-              ))}
-            </Stack>
-          </ScrollArea>
+          One row per selected handling unit, its events from left to right in trace order (time, then the tie order of the HU profile) ·
+          chevron: event with its id and activity · small circle: another object of the event, in the colour of its object type (thick border:
+          a selected handling unit) · hover a chevron for the event, its timestamp, location, categories and objects, a
+          circle for its object · double-click a handling unit's circle to select or unselect it, a row's name to unselect it
         </>
-      )}
-    </Stack>
+      }
+    />
   );
 };

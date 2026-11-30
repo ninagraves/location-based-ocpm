@@ -176,17 +176,29 @@ def test_visit_dfg_switch_circles_and_external_shares(applied, ocel, state):
     assert {a.activity for a in locations.activity_options} <= {"A1", "A2", "B1", "T", "⊥"}
 
 
-def test_example_traces(applied, ocel, state):
-    derivation, results = applied
-    del results
-    objects = lg.get_example_traces("log", derivation, state, lg.ExampleTracesRequest(high_level="A"))
-    assert set(objects.handling_units) == {"c1", "c2", "s1"} and objects.n_visiting == 3
-    visits = lg.get_example_traces(
-        "log", derivation, state, lg.ExampleTracesRequest(high_level="A", view="visits", handling_units=["c1"])
-    )
-    assert visits.handling_units == ["c1"]
-    hovers = " ".join(str(tr.get("hovertext") or tr.get("customdata") or "") for tr in visits.figure["data"])
+def test_example_visits(applied, ocel, state):
+    """A: 3 visits, 3 variants (c1, c2, s1 differ); locations view without visit bars; activities view without the
+    row's own handling unit among the other objects; all locations: the variants of every location add up to all visits."""
+    derivation, _ = applied
+    located = lg.get_example_visits("log", ocel, derivation, state, lg.ExampleVisitsRequest(high_level="A"))
+    assert located.n_visits == 3 and located.n_variants == 3 and len(located.variants) == 3
+    assert {r.visit_object for r in located.variants} == {"c1 · v1", "c2 · v1", "s1 · v1"}
+    assert located.variants[0].label.startswith("#1 · 1 visit (33 %)")
+    hovers = " ".join(str(tr.get("hovertext") or tr.get("customdata") or "") for tr in located.figure["data"])
     assert "e7" in hovers and "e13" not in hovers  # the excursion is in the visit trace, the later visit to T not
+    assert not any((tr.get("name") or "").startswith("resolved") for tr in located.figure["data"])  # no visit bars
+    chevrons = lg.get_example_visits(
+        "log", ocel, derivation, state, lg.ExampleVisitsRequest(high_level="A", view="activities", variants=1)
+    )
+    assert chevrons.figure is None and len(chevrons.traces) == 1
+    row = chevrons.traces[0]
+    own = {"c1 · v1": "c1", "c2 · v1": "c2", "s1 · v1": "s1"}[row.subtitle]
+    assert all(o.object != own for e in row.events for o in e.objects)
+    roll = next(e for e in row.events if e.activity == "roll")
+    assert {o.object for o in roll.objects} >= ({"s1", "c1", "c2"} - {own})
+    everywhere = lg.get_example_visits("log", ocel, derivation, state, lg.ExampleVisitsRequest(all_locations=True, variants=20))
+    assert everywhere.n_visits == sum(r.count for r in everywhere.variants)
+    assert {r.high_level for r in everywhere.variants} >= {"A", "B", "T"}
 
 
 def test_visit_overview(applied, state):

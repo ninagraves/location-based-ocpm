@@ -30,10 +30,17 @@ from ocelescope_module_location_based_ocpm.dfg.graph import (
     selected_traces,
 )
 from ocelescope_module_location_based_ocpm.dfg_routes import _cached, _frames_for, request_key
-from ocelescope_module_location_based_ocpm.location_graph.example_traces import (
-    object_traces_figure,
-    visit_traces_figure,
-    visiting_handling_units,
+from ocelescope_module_location_based_ocpm.derivation import columns as c
+from ocelescope_module_location_based_ocpm.dfg.categories import CATEGORIES, event_categories
+from ocelescope_module_location_based_ocpm.instance_routes import ObjectTrace, TraceCategory, TraceEvent
+from ocelescope_module_location_based_ocpm.instances.object_graph import object_frames
+from ocelescope_module_location_based_ocpm.location_graph.example_visits import (
+    DEFAULT_VARIANTS,
+    MAX_VARIANTS,
+    variant_label,
+    variant_locations_figure,
+    variant_object_traces,
+    visit_variants,
 )
 from ocelescope_module_location_based_ocpm.location_graph.profile import (
     location_profile,
@@ -51,6 +58,7 @@ from ocelescope_module_location_based_ocpm.location_graph.visit_dfg import (
     visit_relations_at,
 )
 from ocelescope_module_location_based_ocpm.visit_jobs import VisitResults
+from ocelescope_module_location_based_ocpm.visits import columns as v
 from ocelescope_module_location_based_ocpm.visits.trace_figure import Axis
 from ocelescope_module_location_based_ocpm.visit_routes import visits_or_error
 
@@ -232,77 +240,91 @@ def get_location_profile(
     )
 
 
-#: Default number of example handling units; at most this many are drawn.
-DEFAULT_EXAMPLES = 5
-MAX_EXAMPLES = 15
-#: Handling units offered as choices (most visits first).
-MAX_CHOICES = 500
-
-
-class ExampleTracesRequest(BaseModel):
-    """Settings of the example traces of a location.
+class ExampleVisitsRequest(BaseModel):
+    """Settings of the example visits (`location_graph.example_visits`).
 
     Attributes:
-        high_level: The selected location (None = ⊥).
-        view: "objects": the whole object traces of the handling units with their visits; "visits": only their
-            visits to the location, one row per visit.
-        handling_units: The handling units to show; empty = the `DEFAULT_EXAMPLES` with the most visits to it.
-        axis: x axis: "trace position", "event order" or "time".
+        high_level: The location (None = ⊥); ignored with `all_locations`.
+        all_locations: The visits to all locations (Visits page); the location is then part of the variant.
+        view: "locations": relations coloured by their location with the high-level ribbon (Plotly figure);
+            "activities": the events as chevrons with their activity and the other objects involved.
+        axis: x axis of the "locations" view: "trace position", "event order" or "time".
+        excluded_categories: Deselected event categories of the "activities" view (`dfg.categories.CATEGORIES`).
+        variants: How many of the most frequent variants are shown (default 5, Nina 2026-11-30).
     """
 
-    high_level: str | None
-    view: Literal["objects", "visits"] = "objects"
-    handling_units: list[str] = Field(default_factory=list)
+    high_level: str | None = None
+    all_locations: bool = False
+    view: Literal["locations", "activities"] = "locations"
     axis: Axis = "trace position"
+    excluded_categories: list[str] = Field(default_factory=list)
+    variants: int = Field(default=DEFAULT_VARIANTS, ge=1, le=MAX_VARIANTS)
 
 
-class ExampleHandlingUnit(BaseModel):
-    """A handling unit visiting the location and its number of visits there."""
+class ExampleVariant(BaseModel):
+    """A shown visit variant: its rank, location, frequency, activities and the visit that shows it."""
 
+    rank: int
+    label: str
+    high_level: str | None = None
+    count: int
+    share: float
+    activities: list[str]
     hu: str
     object_type: str | None = None
-    visits: int
+    visit_object: str
 
 
-class ExampleTraces(BaseModel):
-    """The example traces (Plotly figure), the handling units shown and the choices."""
+class ExampleVisits(BaseModel):
+    """The most frequent visit variants and their visits in the chosen view."""
 
-    figure: dict
-    handling_units: list[str]
-    choices: list[ExampleHandlingUnit]
-    n_visiting: int
-    notes: list[str]
-    max_handling_units: int = MAX_EXAMPLES
+    variants: list[ExampleVariant]
+    n_visits: int
+    n_variants: int
+    figure: dict | None = None
+    traces: list[ObjectTrace] = Field(default_factory=list)
+    categories: list[TraceCategory] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
 
 
-@router.post("/{ocel_id}/location-graph/example-traces", operation_id="getLocationExampleTraces")
-def get_example_traces(
-    ocel_id: str, derivation: CurrentDerivation, state: State, request: ExampleTracesRequest
-) -> ExampleTraces:
-    """Object traces or visit traces of handling units visiting one location, events coloured by location."""
-    del derivation
-    results, _ = _results(state, ocel_id)
-    visiting = visiting_handling_units(results, request.high_level)
-    if visiting.height == 0:
+@router.post("/{ocel_id}/location-graph/example-visits", operation_id="getExampleVisits")
+def get_example_visits(
+    ocel_id: str, ocel: ApiOcel, derivation: CurrentDerivation, state: State, request: ExampleVisitsRequest
+) -> ExampleVisits:
+    """The most frequent visit variants of a location (or of all locations), each shown by its earliest visit."""
+    results, key = _results(state, ocel_id)
+    where = None if request.all_locations else request.high_level
+    variants = _cached(_traces, ("variants", key, request.all_locations, where), lambda: visit_variants(results, where, request.all_locations))
+    if variants.n_visits == 0:
         raise HTTPException(status_code=404, detail=f"No visits to {request.high_level or BOTTOM}.")
-    notes = []
-    known = set(visiting["hu"].to_list())
-    units = [hu for hu in dict.fromkeys(request.handling_units) if hu in known]
-    if len(units) < len(set(request.handling_units)):
-        notes.append("Some of the chosen handling units do not visit this location and are left out.")
-    if not units:
-        units = visiting["hu"].head(DEFAULT_EXAMPLES).to_list()
-    if len(units) > MAX_EXAMPLES:
-        notes.append(f"Showing the first {MAX_EXAMPLES} of {len(units)} handling units.")
-        units = units[:MAX_EXAMPLES]
-    if request.view == "objects":
-        figure = object_traces_figure(results, units, request.axis)
-    else:
-        figure = visit_traces_figure(results, request.high_level, units, request.axis)
-    return ExampleTraces(
-        figure=json.loads(figure.to_json()),
-        handling_units=units,
-        choices=[ExampleHandlingUnit(**row) for row in visiting.head(MAX_CHOICES).iter_rows(named=True)],
-        n_visiting=visiting.height,
-        notes=notes,
-    )
+    shown = variants.variants.head(request.variants)
+    rows = [
+        ExampleVariant(label=variant_label(r), **{k: r[k] for k in ("rank", "high_level", "count", "share", "activities", "hu", "object_type", "visit_object")})
+        for r in shown.iter_rows(named=True)
+    ]
+    response = ExampleVisits(variants=rows, n_visits=variants.n_visits, n_variants=variants.variants.height)
+    if request.view == "locations":
+        response.figure = json.loads(variant_locations_figure(results, shown, request.axis).to_json())
+        return response
+    events = derivation.events.select(c.EVENT, c.IS_MOVEMENT, c.IS_TRANSFORMATION, c.IS_PROCESSING, c.ULOC)
+    categories = _cached(_traces, ("categories", key), lambda: event_categories(events, derivation.context.vehicles, derivation.context.storage_units))
+    frames = _cached(_traces, ("object frames", key), lambda: object_frames(ocel))
+    traces = variant_object_traces(results, shown, frames, categories, request.excluded_categories)
+    by_row = {row: rows_ for (row,), rows_ in traces.events.partition_by(c.HU, as_dict=True, maintain_order=True).items()}
+    subtitle = {variant_label(r): f"{r['visit_object']}{f' at {r[v.HIGH_LEVEL]}' if request.all_locations else ''}" for r in shown.iter_rows(named=True)}
+    response.traces = [
+        ObjectTrace(
+            hu=total[c.HU],
+            object_type=total[c.OBJECT_TYPE],
+            n_events=total["n_events"],
+            subtitle=subtitle.get(total[c.HU]),
+            events=[TraceEvent(**e) for e in by_row[total[c.HU]].drop(c.HU, c.OBJECT_TYPE).to_dicts()] if total[c.HU] in by_row else [],
+        )
+        for total in traces.totals.to_dicts()
+    ]
+    response.categories = [
+        TraceCategory(key=k, label=label, events=traces.categories[k], selected=k not in request.excluded_categories)
+        for k, label in CATEGORIES.items()
+    ]
+    response.notes = traces.notes
+    return response

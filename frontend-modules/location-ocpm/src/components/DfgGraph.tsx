@@ -115,7 +115,7 @@ const ActivityNode = memo(({ data }: NodeProps<Node<NodeData>>) => {
                 padding: `0 ${BADGE.pad}px`,
                 borderRadius: 2,
                 marginLeft: BADGE.gap,
-                // Readable on white and on heatmap fills (white text on dark fills).
+                // Readable on white and on the pale heatmap fills.
                 background: d.dark ? "rgba(255, 255, 255, 0.3)" : "rgba(0, 0, 0, 0.08)",
               }}
             >

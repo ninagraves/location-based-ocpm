@@ -3,17 +3,14 @@
 // - `VisitsGraph`: the graph with Nodes = Visits, the directly-follows graph of the visit-location sequences of V_map
 //   (one node per location, the visits of the settings bar), with the treatment of unlocated relations;
 // - `LocationInspector`: shown below a location graph (Locations, High-level locations, Visits) when a location is
-//   clicked: the DFG of its visits (nodes: activities or low-level locations; with or without excursions), example
-//   traces (object traces and visit traces, events coloured by location) and its profile.
+//   clicked: the DFG of its visits (nodes: activities or low-level locations; with or without excursions), its profile
+//   and below it the example visits (the most frequent visit variants, `ExampleVisits.tsx`).
 // Documented in docs/pages/directly-follows-graph.md, section "Locations and visits".
-import { Alert, Card, Group, Loader, MultiSelect, SegmentedControl, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from "@mantine/core";
+import { Alert, Card, Group, Loader, SegmentedControl, SimpleGrid, Stack, Switch, Text, Title, Tooltip } from "@mantine/core";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useMemo } from "react";
 import {
   type DfgRequest,
-  type ExampleTracesRequestAxis,
-  type ExampleTracesRequestView,
-  getLocationExampleTraces,
   getLocationGraph,
   getLocationProfile,
   getVisitDfg,
@@ -28,6 +25,7 @@ import { usePageState } from "../lib/pageState";
 import { useVisitStatus } from "../lib/visits";
 import { DEFAULT_STATE, type DfgState, toRequest } from "./DfgSettings";
 import { DEFAULT_LOCATION_STATE, DfgWorkbench } from "./DfgWorkbench";
+import { ExampleVisits } from "./ExampleVisits";
 import { plotConfig, ThemedPlot } from "./plots";
 
 /** Node name of unlocated visits (the backend's `location_graph.sequences.BOTTOM`). */
@@ -42,9 +40,7 @@ const INFO = {
   visitNodes:
     "Activities: one node per activity of the visits' relations. Locations: one node per low-level location (ℓ of the settings bar), consecutive relations of a visit at the same location forming one occurrence.",
   graph:
-    "One node per location: every handling unit’s trace as the sequence of the locations of its visits (V_map of the settings bar), one node occurrence per visit however long it is. Click a location to see the DFG of its visits, example traces and its profile below.",
-  examples:
-    "Objects: the whole object traces of the chosen handling units (default: those with the most visits here) with their visits of V_map as bars. Visits: only their visits to this location, one row per visit (“c1 · v2”: the second visit of c1). Every marker is coloured by its location ℓ, so excursions and shifts stand out; the ribbon below shows the high-level location.",
+    "One node per location: every handling unit’s trace as the sequence of the locations of its visits (V_map of the settings bar), one node occurrence per visit however long it is. Click a location to see the DFG of its visits, its profile and example visits below.",
 };
 
 /** The location as the backend expects it (⊥ = null). */
@@ -138,73 +134,6 @@ const LocationProfilePanel = ({ ocelId, location, visitKey }: { ocelId: string; 
   );
 };
 
-/** Settings of the example traces (kept per log). */
-type ExampleSettings = { view: ExampleTracesRequestView; axis: ExampleTracesRequestAxis; chosen: Record<string, string[]> };
-
-/** Example traces of the handling units visiting a location: object traces or visit traces, coloured by location. */
-const ExampleTracesPanel = ({ ocelId, location, visitKey }: { ocelId: string; location: string; visitKey: string }) => {
-  const [settings, setSettings] = usePageState<ExampleSettings>(`dfg.examples.${ocelId}`, { view: "objects", axis: "trace position", chosen: {} });
-  const chosen = settings.chosen[location] ?? [];
-  const request = useMemo(
-    () => ({ high_level: asHighLevel(location), view: settings.view, axis: settings.axis, handling_units: chosen }),
-    [location, settings.view, settings.axis, chosen],
-  );
-  const { data, error, isFetching } = useQuery({
-    queryKey: ["locationBasedOcpm", "locationGraph", "examples", ocelId, visitKey, request],
-    queryFn: ({ signal }) => getLocationExampleTraces(ocelId, request, undefined, undefined, signal),
-    placeholderData: keepPreviousData,
-  });
-  const figure = useMemo(() => (data ? plotOf(data.figure) : null), [data]);
-  if (error) return <PanelError error={error} location={location} />;
-  if (!data || !figure) return <Loader size="sm" />;
-  return (
-    <Stack gap={6} style={{ opacity: isFetching ? 0.6 : 1 }}>
-      <Group gap="md" align="flex-end">
-        <Tooltip label={INFO.examples} multiline w={340} withinPortal>
-          <SegmentedControl
-            size="xs"
-            value={settings.view}
-            onChange={(v) => setSettings((s) => ({ ...s, view: v as ExampleTracesRequestView }))}
-            data={[
-              { value: "objects", label: "Object traces" },
-              { value: "visits", label: "Visit traces" },
-            ]}
-          />
-        </Tooltip>
-        <SegmentedControl
-          size="xs"
-          value={settings.axis}
-          onChange={(v) => setSettings((s) => ({ ...s, axis: v as ExampleTracesRequestAxis }))}
-          data={["trace position", "event order", "time"]}
-        />
-        <MultiSelect
-          size="xs"
-          style={{ flex: 1, minWidth: 260 }}
-          placeholder={`default: the ${num(data.handling_units.length)} with the most visits here`}
-          searchable
-          clearable
-          maxValues={data.max_handling_units ?? 15}
-          value={chosen}
-          onChange={(units) => setSettings((s) => ({ ...s, chosen: { ...s.chosen, [location]: units } }))}
-          data={data.choices.map((c) => ({ value: c.hu, label: `${c.hu} (${c.object_type ?? "?"}, ${c.visits} ${c.visits === 1 ? "visit" : "visits"})` }))}
-          comboboxProps={{ withinPortal: true }}
-        />
-      </Group>
-      <Text fz={11} c="dimmed">
-        {`${num(data.n_visiting)} handling units visit ${location}. Markers: relations at ℓ, coloured by location · ribbon: high-level location · filled bars: visits of V_map.`}
-        {data.notes.length ? ` ${data.notes.join(" ")}` : ""}
-      </Text>
-      <ThemedPlot
-        data={figure.data as never}
-        layout={figure.layout as never}
-        config={{ ...plotConfig(`${location} example traces`), displayModeBar: true } as never}
-        useResizeHandler
-        style={{ width: "100%", height: (figure.layout.height as number | undefined) ?? 400 }}
-      />
-    </Stack>
-  );
-};
-
 /** The DFG of the visits to the selected location, with "Nodes" (activities or low-level locations) and "Include excursions". */
 const VisitDfgPanel = ({ ocelId, location, visitKey }: { ocelId: string; location: string; visitKey: string }) => {
   const [includeExcursions, setIncludeExcursions] = usePageState<boolean>(`locationGraph.excursions.${ocelId}`, false);
@@ -260,9 +189,9 @@ const VisitDfgPanel = ({ ocelId, location, visitKey }: { ocelId: string; locatio
   );
 };
 
-/** The panels of a selected location: visit DFG, example traces and profile (they wait for the visits). */
+/** The panels of a selected location: visit DFG, profile and example visits (they wait for the visits). */
 export const LocationInspector = ({ ocelId, location }: { ocelId: string; location: string | null }) => {
-  if (location === null) return <Text size="sm" c="dimmed">Click a location in the graph to see the DFG of its visits, example traces and its profile.</Text>;
+  if (location === null) return <Text size="sm" c="dimmed">Click a location in the graph to see the DFG of its visits, its profile and example visits.</Text>;
   return (
     <WhenVisitsReady ocelId={ocelId}>
       {(visitKey) => (
@@ -275,14 +204,14 @@ export const LocationInspector = ({ ocelId, location }: { ocelId: string; locati
           </Card>
           <Card withBorder padding="md">
             <Stack gap="sm">
-              <Title order={4}>{`Example traces at ${location}`}</Title>
-              <ExampleTracesPanel ocelId={ocelId} location={location} visitKey={visitKey} />
+              <Title order={4}>{`Profile of ${location}`}</Title>
+              <LocationProfilePanel ocelId={ocelId} location={location} visitKey={visitKey} />
             </Stack>
           </Card>
           <Card withBorder padding="md">
             <Stack gap="sm">
-              <Title order={4}>{`Profile of ${location}`}</Title>
-              <LocationProfilePanel ocelId={ocelId} location={location} visitKey={visitKey} />
+              <Title order={4}>{`Example visits to ${location}`}</Title>
+              <ExampleVisits ocelId={ocelId} location={asHighLevel(location)} visitKey={visitKey} where={location} />
             </Stack>
           </Card>
         </Stack>

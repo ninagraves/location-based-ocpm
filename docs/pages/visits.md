@@ -7,8 +7,9 @@ While the visits are computed in the background it says so and waits.
 ## Page structure
 1. Settings bar, a line saying what the page shows.
 2. **Key numbers** (hover for the definition).
-3. **Locations**: one row per location of V_map (⊥ for unlocated visits), sortable, 15 per page; a click on a row selects the location on the DFG page (Nodes: Visits; it opens there with the DFG of its visits, example traces and profile, `location-graph.md`).
+3. **Locations**: one row per location of V_map (⊥ for unlocated visits), sortable, 15 per page; a click on a row selects the location on the DFG page (Nodes: Visits; it opens there with the DFG of its visits, its profile and example visits, `location-graph.md`).
 4. **Charts**, two per row, each saveable as PNG or SVG (buttons at its top right).
+5. **Example visits** (Nina, 2026-11-30): the most frequent visit variants of all locations (default) or of the location chosen in the menu next to the title, as on the DFG page (`location-graph.md`, section "Example visits"). With all locations the location is part of the variant, and the line below each row name says where the visit is ("c7 · v2 at B").
 
 ## 1. Key numbers
 `visit_overview.key_numbers(results)`:
@@ -48,7 +49,7 @@ None: the page uses all visits of the settings bar (the overview filter bar does
 
 ## 5. Code
 - Backend: `visit_overview.py` (`key_numbers`, `location_table`, `maximal_relations`, `locations_figure`, `visits_per_hu`, `overview_charts`; reuses `location_graph/profile.py`: `visit_groups`, `coloured_figure`, `duration_figure`), route `GET /{ocel_id}/visits/overview` in `visit_routes.py` (`VisitOverview(key_numbers, locations, charts)`). Test: `tests/test_location_graph.py::test_visit_overview`.
-- Frontend: `routes/Visits.tsx` (`VisitsContent`; page state `dfg.nodes.<log>` and `dfg.selected.<log>` for the click on a location); registered in `index.ts` (`visitsRoute`).
+- Frontend: `routes/Visits.tsx` (`VisitsContent`; page state `dfg.nodes.<log>` and `dfg.selected.<log>` for the click on a location, `visits.examples.location.<log>` for the location of the example visits; `components/ExampleVisits.tsx`); registered in `index.ts` (`visitsRoute`).
 
 ## 6. How to change
 - Another key number: a value in `key_numbers`, a field in `VisitKeyNumbers` (`visit_routes.py`), `pnpm run build:modules`, a `KeyNumber` in `Visits.tsx`.

@@ -61,8 +61,8 @@ export const effectiveColourBy = (graph: DirectlyFollowsGraph, chosen: ColourBy 
 };
 
 /**
- * The extra line of a node: the medians switched on, e.g. "x̃ 2 h 5 min · 7 ev · 1/0 sh" (shifts: internal /
- * external; only where defined, i.e. for visits).
+ * The extra line of a node: the medians switched on, e.g. "2 h 5 min · 7 ev · 1/0 sh" (shifts: internal / external;
+ * only where defined, i.e. for visits). No "x̃" in front (Nina, 2026-11-30); the hover and the legend say they are medians.
  */
 export const statLine = (stat: NodeStat | undefined, texts: NodeTexts): string | null => {
   if (!stat) return null;
@@ -71,7 +71,7 @@ export const statLine = (stat: NodeStat | undefined, texts: NodeTexts): string |
   if (texts.events && stat.median_events != null) parts.push(`${round(stat.median_events)} ev`);
   if (texts.shifts && stat.median_internal_shifts != null && stat.median_external_shifts != null)
     parts.push(`${round(stat.median_internal_shifts)}/${round(stat.median_external_shifts)} sh`);
-  return parts.length ? `x̃ ${parts.join(" · ")}` : null;
+  return parts.length ? parts.join(" · ") : null;
 };
 
 /** The hover lines of a node's statistics. */
@@ -92,30 +92,54 @@ const mix = (a: string, b: string, t: number) => {
   return `#${pa.map((x, i) => Math.round(x + (pb[i] - x) * t).toString(16).padStart(2, "0")).join("")}`;
 };
 
-/** Heatmap stops: white to petrol (light to dark: low to high), pink for the share outside the location. */
-const SCALES: Record<"petrol" | "pink", string[]> = {
-  petrol: ["#ffffff", "#a1dfd7", "#0098A1"],
-  pink: ["#ffffff", "#f6c4e2", "#e15fb0"],
+/**
+ * Candidate colours of the heatmap, in order of preference (Nina, 2026-11-30: never a colour of an object type shown, and
+ * much lighter than before): the first one no object type uses is taken, the next unused one for the share outside the
+ * location. Orange, violet, May green, bordeaux, red, then grey as a last resort.
+ */
+const HEAT_CANDIDATES = ["#F6A800", "#7A6FAC", "#BDCD00", "#612158", "#CC071E", "#9C9E9F"];
+/** Strength of the darkest fill: the candidate mixed into white at this share, so the fills stay pale. */
+const MAX_STRENGTH = 0.38;
+
+/** The colour as #rrggbb in lower case (an alpha suffix dropped). */
+const rgb = (colour: string) => colour.trim().toLowerCase().slice(0, 7);
+/** Squared distance of two #rrggbb colours (0..195075). */
+const distance = (a: string, b: string) =>
+  [1, 3, 5].reduce((sum, i) => sum + (Number.parseInt(a.slice(i, i + 2), 16) - Number.parseInt(b.slice(i, i + 2), 16)) ** 2, 0);
+
+/**
+ * The heatmap colours for a set of object type colours: the first candidate that is not close to any of them for the
+ * medians, the next for the share outside the location.
+ *
+ * Example: object types petrol, pink and turquoise (steel log) → orange for the medians, violet for the share.
+ *
+ * @param used Colours of the object types (any CSS hex, alpha ignored).
+ */
+export const heatColours = (used: Iterable<string>): { median: string; share: string } => {
+  const taken = [...used].filter((c) => c.startsWith("#") && c.length >= 7).map(rgb);
+  const free = HEAT_CANDIDATES.filter((c) => taken.every((t) => distance(rgb(c), t) > 60 ** 2));
+  const pick = [...free, ...HEAT_CANDIDATES];
+  return { median: pick[0], share: pick.find((c) => c !== pick[0]) ?? pick[1] };
 };
 
-/** The colour of a position 0..1 on a scale. */
-export const scaleColour = (t: number, scale: "petrol" | "pink" = "petrol") => {
-  const stops = SCALES[scale];
-  const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
-  const i = Math.min(stops.length - 2, Math.floor(x));
-  return mix(stops[i], stops[i + 1], x - i);
-};
+/** The colour of a position 0..1 between white and `colour` at `MAX_STRENGTH`. */
+export const scaleColour = (t: number, colour: string) => mix("#ffffff", rgb(colour), Math.min(1, Math.max(0, t)) * MAX_STRENGTH);
 
 /**
  * The fill colour of every shown node for a statistic. Medians are coloured by their rank among the shown nodes (robust
  * to skewed durations: the lightest node has the smallest value, the darkest the largest); shares by their value (0 %
- * white, 100 % full colour), so that nodes only at the location stay white.
+ * white, 100 % full colour), so that nodes only at the location stay white. The colour is one no object type uses
+ * (`heatColours`), and pale, so the text stays dark.
  *
- * @returns Node -> colour, and whether the text should be white (dark fills).
+ * @param graph The graph.
+ * @param by The statistic.
+ * @param used Colours of the object types (`useObjectTypeColours`), which the fill must not resemble.
+ * @returns Node -> colour, and whether the text should be white (never, since the fills are pale).
  */
 export const nodeFills = (
   graph: DirectlyFollowsGraph,
   by: ColourStat | "none",
+  used: Iterable<string> = [],
 ): Map<string, { fill: string; dark: boolean }> => {
   const fills = new Map<string, { fill: string; dark: boolean }>();
   if (by === "none") return fills;
@@ -124,10 +148,11 @@ export const nodeFills = (
     .map((a) => [a.activity, stats.get(a.activity)?.[by]] as const)
     .filter((x): x is readonly [string, number] => x[1] != null);
   const share = by.endsWith("_share");
+  const colours = heatColours(used);
   const sorted = [...new Set(values.map(([, v]) => v))].sort((x, y) => x - y);
   for (const [node, value] of values) {
     const t = share ? value : sorted.length > 1 ? sorted.indexOf(value) / (sorted.length - 1) : 0.5;
-    fills.set(node, { fill: scaleColour(t, by === "external_share" ? "pink" : "petrol"), dark: t > 0.8 });
+    fills.set(node, { fill: scaleColour(t, by === "external_share" ? colours.share : colours.median), dark: false });
   }
   return fills;
 };
@@ -137,5 +162,5 @@ export const colourLegend = (by: ColourStat | "none") =>
   by === "none"
     ? ""
     : by.endsWith("_share")
-      ? `Node colour: ${COLOUR_STATS[by].label.toLowerCase()} (white 0 %, full colour 100 %).`
+      ? `Node colour: ${COLOUR_STATS[by].label.toLowerCase()} (white 0 %, strongest 100 %).`
       : `Node colour: ${COLOUR_STATS[by].label.toLowerCase()}, by rank among the shown nodes (lightest: smallest, darkest: largest).`;

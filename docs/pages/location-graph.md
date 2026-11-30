@@ -9,8 +9,8 @@ Everything here needs the visits of the settings bar (`settings-bar.md`, section
 1. **Graph** (Nodes: Visits): toolbar (with the switch *Unlocated*: drop HUs | project | ⊥), graph and sidebar "Discovery Settings" (`DfgWorkbench`). One node per location of V_map; the list of the sidebar selects locations. Above the graph: handling units shown and left out.
 2. A **click on a location** selects it (pink outline; a second click unselects it; one selection per node kind). Below the graph then (`LocationInspector`):
    - **Visits to h**: a second DFG workbench, of the visits to h (one object per visit, "c1 · v1"), with the switches *Nodes: Activities | Low-level locations* and *Include excursions* (default off).
-   - **Example traces at h**: object traces or visit traces of handling units visiting h, every event coloured by its location.
    - **Profile of h**: key numbers and twelve charts, two per row.
+   - **Example visits to h** (below the profile since 2026-11-30): the most frequent visit variants, each shown by one visit, as location traces or as chevrons with activities and objects.
    In the location graphs of runs (Nodes: Locations, High-level locations) a location has visits only if it is at the level of the visits (settings bar, row "Visits": ℓ and the high-level function); otherwise the panels say so.
 
 ## 1. What the graph shows
@@ -32,13 +32,14 @@ Every visit ν of V_map at h is an object of its handling unit's type, with the 
 Example (h = A): c1 · v1 = ⟨e3, e4, e5, e7, e8, e9, e11⟩ with excursions, ⟨e3, e4, e5, e11⟩ without; with Low-level locations and excursions: A1 (e3, e4), A2 (e5), B1 (e7), T (e8), A2 (e9, e11), where B1 and T are outside A (share 100 %).
 All settings of the DFG page apply, including the event categories (Activities only).
 
-## 3. Example traces
-For the selected location h (Nina, 2026-11-29: "colour the events that are at different locations differently", in the object traces and in the visit traces):
-- *Object traces* (default): the whole $otrace(hu)$ of the chosen handling units with their visits of V_map as filled bars (`object_traces_figure`).
-- *Visit traces*: only their visits to h, one row per visit ("c1 · v2"), positions starting at 1 in each visit, with excursions (`visit_traces_figure`).
-- Both use the trace figure (`docs/resources/trace-figure.md`): a marker per relation at ℓ, coloured by location (open circles: vehicles, diamonds: storage units, stars: processing operations), the high-level ribbon below, axis *trace position*, *event order* or *time*.
-- Handling units: by default the 5 with the most visits to h (ties by id); the multi-select offers all visiting handling units (at most 500 listed, 15 drawn).
-Example (h = A, object traces): c1, c2, s1; c1's row shows e7 in the colour of B1 and e8 in the colour of T inside the bar v1 · A.
+## 3. Example visits
+Below the profile (Nina, 2026-11-30; before: "Example traces" above the profile, with whole object traces, chosen handling units and visit bars). Only traces of visits, never whole object traces.
+- **Variants**: a visit variant is the sequence of activities of the visit's relations, excursions included, in trace order (`example_visits.visit_variants`). The page shows the 5 most frequent variants (menu: top 5, 10 or 20), each by its earliest visit (first entry time, then handling unit). Row name: rank, visits with this variant and their share of all visits to h, e.g. "#1 · 312 visits (23 %)"; below it the visit shown ("c1 · v2", the second visit of c1).
+- **Locations** (default view): the visit's relations, a marker per relation at ℓ coloured by location (open circles: vehicles, diamonds: storage units, stars: processing operations), the high-level ribbon below, axis *trace position*, *event order* or *time* (`variant_locations_figure`, the trace figure of `docs/resources/trace-figure.md` without visit bars, since each row is one visit).
+- **Activities and objects**: the visit's events as chevrons with their id and activity, the other objects of each event as small circles in the colour of their object type, the event category chips and "Align shared events" as in the object traces of the instance page (`variant_object_traces`, built on `instances.traces.object_traces`). The row's own handling unit is not among the circles; other handling units are.
+- The same panel is on the Visits page, for all locations or one (`visits.md`).
+
+Example (extended running example e1–e41, κ_max = 2, S1, h = A): 8 visits in 8 variants, each once; "#2 · 1 visit (12 %)" is s1 · v1 = ⟨cast slab, inspect slab, roll⟩ (e1–e3), its chevron *roll* (e3) has the circles c1 and c2. On the running example of the tests (e1–e17): c1 · v1, c2 · v1 and s1 · v1 (3 variants); c1's row has e7 at B1 and e8 at T in the colours of B1 and T.
 
 ## 4. Profile
 All visits of V_map to h: independent of the variants and of the activities or locations selected above (Nina, 2026-11-29).
@@ -52,17 +53,18 @@ Rankings show the top 10, without an "other" bar.
 - Backend (`backend-modules/location-ocpm/src/ocelescope_module_location_based_ocpm/`):
   - `location_graph/sequences.py`: `Unlocated`, `visit_location_sequences(visits, relations, unlocated)` → `LocationSequences(steps, dropped)`, `visit_occurrences` (kinds and statistics of the visits, `dfg/location_nodes.py`), `location_graph_frames(sequences, occurrences)` (a `dfg.graph.LogFrames` with one synthetic event per visit).
   - `location_graph/visit_dfg.py`: `visit_relations_at(resolved, high_level, include_excursions)`, `visit_dfg_frames(derivation, rows, nodes, log_e2o)`, `visit_numbers`, `other_objects`, `external_shares`.
-  - `location_graph/example_traces.py`: `visiting_handling_units`, `object_traces_figure`, `visit_traces_figure`.
+  - `location_graph/example_visits.py`: `visit_variants` (→ `VisitVariants`), `variant_label`, `variant_locations_figure`, `variant_object_traces`; `DEFAULT_VARIANTS` = 5, `MAX_VARIANTS` = 20.
   - `location_graph/profile.py`: one data and one figure function per chart (table in the module docstring), `key_numbers`, `COLOUR_OPTIONS`, `visit_groups`, `coloured_figure`, `colour_menu`, `location_profile`.
-  - `location_graph_routes.py`: `POST /{ocel_id}/location-graph` (`LocationGraphRequest` = `DfgRequest` + `unlocated` → `LocationGraph`), `POST /{ocel_id}/location-graph/visits` (`VisitDfgRequest` + `high_level`, `include_excursions`, `nodes` → `VisitDfg`), `POST /{ocel_id}/location-graph/example-traces` (`ExampleTracesRequest(high_level, view, handling_units, axis)` → `ExampleTraces(figure, handling_units, choices, n_visiting, notes)`), `POST /{ocel_id}/location-graph/profile` (`LocationProfile`); caches per visit key with `dfg_routes._cached`.
-- Frontend (`frontend-modules/location-ocpm/src/`): `components/LocationInspector.tsx` (`VisitsGraph`, `LocationInspector`, `VisitDfgPanel`, `ExampleTracesPanel`, `LocationProfilePanel`, `WhenVisitsReady`), `routes/DirectlyFollowsGraph.tsx` (`DfgPage`: node switch and selection, page state `dfg.selected.<log>`), `components/DfgWorkbench.tsx`, `components/DfgGraph.tsx` (`onSelectActivity`, `selectedActivity`).
+  - `location_graph_routes.py`: `POST /{ocel_id}/location-graph` (`LocationGraphRequest` = `DfgRequest` + `unlocated` → `LocationGraph`), `POST /{ocel_id}/location-graph/visits` (`VisitDfgRequest` + `high_level`, `include_excursions`, `nodes` → `VisitDfg`), `POST /{ocel_id}/location-graph/example-visits` (`ExampleVisitsRequest(high_level, all_locations, view, axis, excluded_categories, variants)` → `ExampleVisits(variants, n_visits, n_variants, figure | traces + categories, notes)`; variants, event categories and object frames cached per visit key), `POST /{ocel_id}/location-graph/profile` (`LocationProfile`); caches per visit key with `dfg_routes._cached`.
+- Frontend (`frontend-modules/location-ocpm/src/`): `components/LocationInspector.tsx` (`VisitsGraph`, `LocationInspector`, `VisitDfgPanel`, `LocationProfilePanel`, `WhenVisitsReady`), `components/ExampleVisits.tsx` (`ExampleVisits`, also on the Visits page), `components/ObjectTracesChart.tsx` (`TracesView`: the chevron rows, shared with the instance page), `routes/DirectlyFollowsGraph.tsx` (`DfgPage`: node switch and selection, page state `dfg.selected.<log>`), `components/DfgWorkbench.tsx`, `components/DfgGraph.tsx` (`onSelectActivity`, `selectedActivity`).
 - Tests: `tests/test_location_graph.py`.
 
 ## 6. How to change
 - Another treatment of unlocated relations: a value of `Unlocated` and a branch in `visit_location_sequences`; the control in `VisitsGraph`.
 - Variants before the projection (decision D1): `dfg/graph.included_traces` (shared with the DFG page, so add a switch rather than changing the order for both).
 - A new profile chart: a data and a figure function in `profile.py`, an entry in `location_profile`; the page shows every chart it gets. A "colour by" menu: build the figure with `coloured_figure` on `visit_groups`; a new dimension: a column in `visit_groups` and an entry in `COLOUR_OPTIONS`.
-- Other default example handling units: `DEFAULT_EXAMPLES` and the ranking of `visiting_handling_units`.
+- Another variant definition (e.g. the sequence of low-level locations instead of activities): the list built in `visit_variants` (column `activities`, joined into `_key`).
+- Another visit per variant (e.g. the longest instead of the earliest): the sort before the `group_by` in `visit_variants`.
 
 ## 7. Alternatives considered
 - A separate graph pipeline for locations: the DFG page's pipeline already has variants, projection, arc filters, layout and downloads; synthetic events per visit reuse all of it.

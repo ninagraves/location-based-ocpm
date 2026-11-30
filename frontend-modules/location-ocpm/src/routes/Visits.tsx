@@ -1,12 +1,15 @@
 // The page "Visits" (Nina, 2026-11-29: a draft page with an overview of the computed visits; the content is Claude's
 // suggestion): key numbers, one row per location and charts of the visits of the settings bar (V_max and V_map).
-// Clicking a location selects it on the page "Directly-follows graph" (Nodes: Visits). Documented in docs/pages/visits.md.
-import { Alert, Group, Loader, SimpleGrid, Stack, Text, Title, Tooltip } from "@mantine/core";
+// Clicking a location selects it on the page "Directly-follows graph" (Nodes: Visits). At the bottom the example visits
+// (Nina, 2026-11-30): the most frequent visit variants of all locations or of one. Documented in docs/pages/visits.md.
+import { Alert, Group, Loader, Select, SimpleGrid, Stack, Text, Title, Tooltip } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { type DataTableSortStatus, DataTable } from "mantine-datatable";
 import { useMemo, useState } from "react";
 import { getVisitOverview, type VisitLocationRow } from "../api/locationBasedOcpm";
 import type { DfgNodes } from "../components/DfgSettings";
+import { ExampleVisits } from "../components/ExampleVisits";
+import { BOTTOM } from "../components/LocationInspector";
 import { ModulePage } from "../components/ModulePage";
 import { plotConfig, ThemedPlot } from "../components/plots";
 import { errorText } from "../lib/errors";
@@ -16,6 +19,8 @@ import { useVisitStatus } from "../lib/visits";
 
 /** Rows per page of the location table. */
 const PAGE_SIZE = 15;
+/** Choice "All locations" of the example visits. */
+const ALL = "__all__";
 
 /** A key number with an explanation on mouse-over. */
 const KeyNumber = ({ label, value, info }: { label: string; value: string; info: string }) => (
@@ -40,6 +45,7 @@ const VisitsContent = ({ ocelId }: { ocelId: string }) => {
   const [selected, setSelected] = usePageState<Record<string, string | null>>(`dfg.selected.${ocelId}`, {});
   const [sort, setSort] = useState<DataTableSortStatus<VisitLocationRow>>({ columnAccessor: "visits", direction: "desc" });
   const [page, setPage] = useState(1);
+  const [exampleAt, setExampleAt] = usePageState<string>(`visits.examples.location.${ocelId}`, ALL);
   const rows = useMemo(() => {
     const all = [...(data?.locations ?? [])];
     const key = sort.columnAccessor as keyof VisitLocationRow;
@@ -98,7 +104,7 @@ const VisitsContent = ({ ocelId }: { ocelId: string }) => {
       <Title order={4}>Locations</Title>
       <Text size="xs" c="dimmed">
         {chosen ? `Selected on the page “Directly-follows graph” (Nodes: Visits): ${chosen}. ` : ""}
-        Click a location to select it there (DFG of its visits, example traces and profile).
+        Click a location to select it there (DFG of its visits, profile and example visits).
       </Text>
       <DataTable<VisitLocationRow>
         withTableBorder
@@ -156,6 +162,26 @@ const VisitsContent = ({ ocelId }: { ocelId: string }) => {
           </Stack>
         ))}
       </SimpleGrid>
+      <Group gap="md" align="center">
+        <Title order={4}>Example visits</Title>
+        <Select
+          size="xs"
+          w={240}
+          aria-label="Location of the example visits"
+          searchable
+          value={exampleAt}
+          onChange={(v) => v && setExampleAt(v)}
+          data={[{ value: ALL, label: "All locations" }, ...rows.map((r) => ({ value: r.location, label: r.location }))]}
+          allowDeselect={false}
+          comboboxProps={{ withinPortal: true }}
+        />
+      </Group>
+      <ExampleVisits
+        ocelId={ocelId}
+        location={exampleAt === ALL ? undefined : exampleAt === BOTTOM ? null : exampleAt}
+        visitKey={status?.key ?? ""}
+        where={exampleAt === ALL ? "all locations" : exampleAt}
+      />
     </Stack>
   );
 };

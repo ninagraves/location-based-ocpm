@@ -60,6 +60,7 @@ def test_applying_starts_the_visits_in_the_background(ocel, session, state, cont
     assert state.visit_jobs["log"], "applying the configuration schedules the visits"
     results = ready(state)
     assert results.mapping.maximal_visits.height == 11 and results.mapping.mapping.height == 9
+    results.store_written.result(timeout=60)  # the file follows in the background
     status = visit_jobs.visit_status(state, "log")
     assert status.state == "ready" and status.n_maximal == 11 and status.n_mapping == 9
     assert status.store and status.store.startswith(str(store))

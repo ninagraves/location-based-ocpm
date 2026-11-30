@@ -770,9 +770,9 @@ const arcText = (a: ArcKey) => `${a.object_type}: ${a.source ?? "▶"} → ${a.t
 /** Hover texts of the node settings. */
 const NODE_INFO = {
   texts:
-    "Shown in every location node below its frequency (x̃ = median over all its occurrences in the log, independent of the selection): the duration (first to last event of a run; entry to exit of a visit), the events, and the internal / external shifts of a visit (“1/0 sh”). Badges: V vehicle-only, P processing, T transforming (as in the list below).",
+    "Shown in every location node below its frequency (medians over all its occurrences in the log, independent of the selection): the duration (first to last event of a run; entry to exit of a visit), the events, and the internal / external shifts of a visit (“1/0 sh”). Badges: V vehicle-only, P processing, T transforming (as in the list below).",
   colour:
-    "Fills the nodes heatmap-style by one statistic of their occurrences. Medians by their rank among the shown nodes (lightest: smallest, darkest: largest); shares by value (white 0 %, full colour 100 %). Default: the share of relations outside the location where there is one (visits with excursions), else the median duration.",
+    "Fills the nodes heatmap-style by one statistic of their occurrences, in a pale colour that no object type uses. Medians by their rank among the shown nodes (lightest: smallest, darkest: largest); shares by value (white 0 %, strongest 100 %). Default: the share of relations outside the location where there is one (visits with excursions), else the median duration.",
 };
 
 /** The section "Nodes" of location graphs: the texts in the nodes and the heatmap colouring (Nina, 2026-11-29). */
