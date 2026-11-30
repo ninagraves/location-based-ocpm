@@ -8,7 +8,7 @@
 // "Object types: ━ truck ● operator".
 
 import { num } from "./format";
-import { type ActivityNodeData, type ArcLabel, SIZES, type TerminalNodeData, textWidth } from "./dfgLayout";
+import { type ActivityNodeData, type ArcLabel, BADGE, badgeWidth, SIZES, type TerminalNodeData, textWidth } from "./dfgLayout";
 
 /** Colours of the export (always light, whatever the page's colour scheme: the files are meant for print and papers). */
 export const EXPORT_COLOURS = {
@@ -22,6 +22,8 @@ export const EXPORT_COLOURS = {
   circleOutline: "#868e96",
   /** Legend explanations. */
   dimmed: "#868e96",
+  /** Background of a kind badge in a node (Mantine gray 1). */
+  badge: "#f1f3f5",
 } as const;
 
 /**
@@ -176,6 +178,7 @@ export const activityHover = (d: ActivityNodeData) =>
     d.activity,
     `${num(d.events)} events shown${d.logEvents !== d.events ? ` (of ${num(d.logEvents)} in the log)` : ""}`,
     ...d.involved.map((t) => `${t.objectType}${t.selected ? "" : " (not selected)"}: ${num(t.events)} events, ${num(t.objects)} objects`),
+    ...(d.statHover ?? []),
   ].join("\n");
 
 /** Hover text of an arc (as on the page, without the hint on removing it). */
@@ -188,22 +191,35 @@ export const arcHover = (a: DrawnArc) =>
  */
 const activityGroup = (n: DrawnNode, d: ActivityNodeData, colours: Map<string, string>): Group => {
   const circles = d.involved.filter((t) => !t.selected);
+  const badges = d.badges ?? [];
   const nameHeight = d.lines.length * SIZES.nameLine;
   const rowHeight = Math.max(SIZES.frequencyFont + 3, SIZES.circle);
+  const statHeight = d.stat ? SIZES.frequencyFont + 3 : 0;
   const inner = d.height - 2 - 2 * SIZES.padY;
-  const top = n.y + 1 + SIZES.padY + (inner - nameHeight - rowHeight) / 2;
+  const top = n.y + 1 + SIZES.padY + (inner - nameHeight - rowHeight - statHeight) / 2;
   const centreX = n.x + d.width / 2;
+  // Heatmap fill (location nodes, `lib/nodeDecoration.ts`): white text on dark fills.
+  const textColour = d.fill && d.dark ? "#ffffff" : undefined;
   const shapes: (Shape | Group)[] = [
-    { kind: "rect", x: n.x + 0.5, y: n.y + 0.5, w: d.width - 1, h: d.height - 1, r: 4, fill: EXPORT_COLOURS.background, stroke: EXPORT_COLOURS.border, strokeWidth: 1 },
-    ...d.lines.map((line, i) => text(line, centreX, top + (i + 0.5) * SIZES.nameLine, SIZES.nameFont, { weight: d.nameWeight })),
+    { kind: "rect", x: n.x + 0.5, y: n.y + 0.5, w: d.width - 1, h: d.height - 1, r: 4, fill: d.fill ?? EXPORT_COLOURS.background, stroke: EXPORT_COLOURS.border, strokeWidth: 1 },
+    ...d.lines.map((line, i) => text(line, centreX, top + (i + 0.5) * SIZES.nameLine, SIZES.nameFont, { weight: d.nameWeight, ...(textColour ? { fill: textColour } : {}) })),
   ];
   const frequency = num(d.events);
   const frequencyWidth = textWidth(frequency, SIZES.frequencyFont);
+  const badgesWidth = badges.reduce((w, b) => w + BADGE.gap + badgeWidth(b), badges.length ? SIZES.circleGap : 0);
   const circlesWidth = circles.length ? 2 * SIZES.circleGap + circles.length * SIZES.circle + (circles.length - 1) * SIZES.circleGap : 0;
   const rowY = top + nameHeight + rowHeight / 2;
-  let x = centreX - (frequencyWidth + circlesWidth) / 2;
-  shapes.push(text(frequency, x, rowY, SIZES.frequencyFont, { fill: EXPORT_COLOURS.secondaryText, anchor: "start" }));
-  x += frequencyWidth + 2 * SIZES.circleGap;
+  let x = centreX - (frequencyWidth + badgesWidth + circlesWidth) / 2;
+  shapes.push(text(frequency, x, rowY, SIZES.frequencyFont, { fill: textColour ?? EXPORT_COLOURS.secondaryText, anchor: "start" }));
+  x += frequencyWidth + (badges.length ? SIZES.circleGap : 0);
+  for (const letter of badges) {
+    const w = badgeWidth(letter);
+    x += BADGE.gap;
+    shapes.push({ kind: "rect", x, y: rowY - 5.5, w, h: 11, r: 2, fill: d.fill && d.dark ? "#4db7bd" : EXPORT_COLOURS.badge });
+    shapes.push(text(letter, x + w / 2, rowY, BADGE.font, { fill: textColour ?? EXPORT_COLOURS.secondaryText }));
+    x += w;
+  }
+  x += circles.length ? 2 * SIZES.circleGap : 0;
   for (const t of circles) {
     shapes.push({
       shapes: [{ kind: "circle", cx: x + SIZES.circle / 2, cy: rowY, r: SIZES.circle / 2, fill: colours.get(t.objectType) ?? EXPORT_COLOURS.dimmed, stroke: EXPORT_COLOURS.circleOutline, strokeWidth: 0.5 }],
@@ -211,6 +227,7 @@ const activityGroup = (n: DrawnNode, d: ActivityNodeData, colours: Map<string, s
     });
     x += SIZES.circle + SIZES.circleGap;
   }
+  if (d.stat) shapes.push(text(d.stat, centreX, rowY + rowHeight / 2 + statHeight / 2, SIZES.frequencyFont, { fill: textColour ?? EXPORT_COLOURS.secondaryText }));
   return { shapes, hover: activityHover(d), className: "node" };
 };
 

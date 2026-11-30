@@ -1,263 +1,107 @@
 // The page "Directly-follows graph": toolbar and graph on the left (height adjustable by dragging its bottom edge),
 // the sidebar "Discovery Settings" on the right, from the top of the toolbar to the bottom of the graph (width
 // adjustable by dragging its left edge; shown or hidden by the settings button of the toolbar).
+// The switch "Nodes: Activities | Locations | High-level locations | Visits" (Nina, 2026-11-29) shows the activity
+// graph, a location graph whose nodes are the location runs of the handling units (consecutive events at the same
+// location, `dfg/location_runs.py`) at loc^k or hl^k, or the graph of the visit-location sequences of V_map (the former
+// page "Location graph", merged into this one on Nina's decision); each keeps its own settings. In the location graphs
+// a click on a location shows the DFG of its visits, its profile and example visits below (`LocationInspector`).
 // Documented in docs/pages/directly-follows-graph.md.
-import { Alert, Box, Group, Loader, Stack } from "@mantine/core";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type DfgActivityOption, getDirectlyFollowsGraph } from "../api/locationBasedOcpm";
-import { DfgGraph } from "../components/DfgGraph";
-import { arcSettings, DEFAULT_STATE, DfgSettings, type DfgState, removeArc, toRequest } from "../components/DfgSettings";
+import { SegmentedControl, Stack, Tooltip } from "@mantine/core";
+import { useCallback } from "react";
+import { getDirectlyFollowsGraph } from "../api/locationBasedOcpm";
+import { DEFAULT_STATE, type DfgNodes, type DfgState, toRequest } from "../components/DfgSettings";
 import { DfgSave } from "../components/DfgSave";
-import { DfgToolbar } from "../components/DfgToolbar";
-import { applyArcSettings, pendingSelection } from "../lib/dfgView";
-import { useDebounced } from "../lib/useDebounced";
-import type { LaidOutArc } from "../lib/dfgLayout";
+import { DEFAULT_LOCATION_STATE, DfgWorkbench } from "../components/DfgWorkbench";
+import { LocationInspector, VisitsGraph } from "../components/LocationInspector";
 import { ModulePage } from "../components/ModulePage";
-import { errorText } from "../lib/errors";
 import { usePageState } from "../lib/pageState";
-import { useObjectTypeColours } from "../lib/objectTypeColours";
+import { useGlobalSettings } from "../lib/settings";
 
-/** Default, smallest and largest width of the settings sidebar in pixels. */
-const SIDEBAR_WIDTH = { initial: 300, min: 220, max: 640 };
-/** Default, smallest and largest height of the drawing area in pixels (adjustable by dragging its bottom edge). */
-const GRAPH_HEIGHT = { initial: 760, min: 300, max: 4000 };
+/** Hover text of the switch "Nodes". */
+const NODES_INFO =
+  "Activities: one node per activity. Locations: one node per (low-level) location. High-level locations: one node per high-level location (only if high-level locations are configured). Consecutive events of a handling unit at the same location form one node occurrence, ⊥ = unlocated. Only handling units have locations, so only their object types are shown; event categories do not apply. The choice here is independent of the settings bar’s Locations switch. Visits: one node per location of the visits of the settings bar (row “Visits”), every handling unit’s trace as the sequence of the locations of its visits V_map. In the location graphs, click a location for the DFG of its visits, its profile and example visits below. Each graph keeps its own settings.";
 
-/** Waiting time after the last change of a setting before the graph is recalculated (Nina, 2026-11-17). */
-const RECALCULATION_DELAY_MS = 2000;
-
-/**
- * True if two states differ only by more arcs removed by hand (`b` removes all arcs that `a` removes, and more).
- *
- * @param a The earlier state.
- * @param b The later state.
- */
-const onlyRemovedDiffers = (a: DfgState, b: DfgState) => {
-  if (a === b || b.removed.length <= a.removed.length) return false;
-  const key = (r: DfgState["removed"][number]) => JSON.stringify([r.object_type, r.source, r.target]);
-  const later = new Set(b.removed.map(key));
-  return (
-    a.removed.every((r) => later.has(key(r))) && JSON.stringify({ ...a, removed: [] }) === JSON.stringify({ ...b, removed: [] })
-  );
+/** Page state key prefix and file name of each kind of node (the activity graph keeps its old keys). */
+const NODE_KEYS: Record<Exclude<DfgNodes, "visits">, { state: string; sidebar: string; view: string; file?: string }> = {
+  activities: { state: "dfg.v6", sidebar: "dfg.sidebar", view: "dfg.view" },
+  locations: { state: "dfg.locations.v1", sidebar: "dfg.sidebar.locations", view: "dfg.view.locations", file: "location-dfg" },
+  high_level_locations: {
+    state: "dfg.high_level_locations.v1",
+    sidebar: "dfg.sidebar.high_level_locations",
+    view: "dfg.view.high_level_locations",
+    file: "high-level-location-dfg",
+  },
 };
 
-/** Width and visibility of the sidebar (one for all logs). */
-type SidebarState = { width: number; hidden: boolean };
-
-/**
- * Grab area on the left edge of the sidebar (a hairline shows on hover): dragging it changes the sidebar's width.
- *
- * @param width The current width.
- * @param onChange Called with the new width while dragging (clamped to `SIDEBAR_WIDTH`).
- */
-const ResizeHandle = ({ width, onChange }: { width: number; onChange: (width: number) => void }) => {
-  const start = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const x0 = e.clientX;
-    const move = (m: PointerEvent) =>
-      onChange(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width + x0 - m.clientX)));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  const [hover, setHover] = useState(false);
-  // Invisible 8 px grab area with a hairline in the middle that only shows on hover (a visible bar looked like a scrollbar).
-  return (
-    <Box
-      onPointerDown={start}
-      onPointerEnter={() => setHover(true)}
-      onPointerLeave={() => setHover(false)}
-      role="separator"
-      aria-label="Drag to change the width of the settings"
-      title="Drag to change the width of the settings"
-      style={{ width: 8, alignSelf: "stretch", cursor: "col-resize", flexShrink: 0, display: "flex", justifyContent: "center" }}
-    >
-      <Box style={{ width: 2, borderRadius: 1, background: hover ? "var(--mantine-color-gray-5)" : "transparent" }} />
-    </Box>
+/** The switch "Nodes: activities | locations | high-level locations" and the graph it selects (one content per kind, own settings each). */
+const DfgPage = ({ ocelId }: { ocelId: string }) => {
+  const [stored, setNodes] = usePageState<DfgNodes>(`dfg.nodes.${ocelId}`, "activities");
+  const { data: settings } = useGlobalSettings(ocelId);
+  const highAvailable = !!settings?.high_level_available;
+  // Without high-level locations hl^k is the identity: fall back to the low-level locations.
+  const nodes: DfgNodes = stored === "high_level_locations" && settings && !highAvailable ? "locations" : stored;
+  const nodesSwitch = (
+    <Tooltip label={NODES_INFO} multiline w={340} withinPortal>
+      <SegmentedControl
+        size="xs"
+        aria-label="Nodes"
+        value={nodes}
+        onChange={(v) => setNodes(v as DfgNodes)}
+        data={[
+          { value: "activities", label: "Activities" },
+          { value: "locations", label: "Locations" },
+          { value: "high_level_locations", label: "High-level locations", disabled: !highAvailable },
+          { value: "visits", label: "Visits" },
+        ]}
+      />
+    </Tooltip>
   );
-};
-
-/**
- * Grab area below the graph (a hairline shows on hover): dragging it down makes the drawing area taller.
- *
- * @param height The current height.
- * @param onChange Called with the new height while dragging (clamped to `GRAPH_HEIGHT`).
- */
-const HeightHandle = ({ height, onChange }: { height: number; onChange: (height: number) => void }) => {
-  const start = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const y0 = e.clientY;
-    const move = (m: PointerEvent) => onChange(Math.min(GRAPH_HEIGHT.max, Math.max(GRAPH_HEIGHT.min, height + m.clientY - y0)));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  const [hover, setHover] = useState(false);
-  return (
-    <Box
-      onPointerDown={start}
-      onPointerEnter={() => setHover(true)}
-      onPointerLeave={() => setHover(false)}
-      onDoubleClick={() => onChange(GRAPH_HEIGHT.initial)}
-      role="separator"
-      aria-label="Drag to change the height of the graph"
-      title="Drag to change the height of the graph (double click: default height)"
-      style={{ height: 10, cursor: "row-resize", display: "flex", alignItems: "center", justifyContent: "center" }}
-    >
-      <Box style={{ width: 48, height: 3, borderRadius: 2, background: hover ? "var(--mantine-color-gray-6)" : "var(--mantine-color-gray-4)" }} />
-    </Box>
+  const [selected, setSelected] = usePageState<Record<string, string | null>>(`dfg.selected.${ocelId}`, {});
+  const chosen = selected[nodes] ?? null;
+  const toggle = useCallback(
+    (node: string) => setSelected((s) => ({ ...s, [nodes]: s[nodes] === node ? null : node })),
+    [nodes, setSelected],
   );
-};
-
-/**
- * Deselects an activity for every object type that has it selected (double click on its node).
- * A type without own selection in the state gets its current selection (from the graph's activity options) minus the
- * activity. Example: coil selects crane move, roll, cut; slab cast slab, roll: double click on roll leaves crane move,
- * cut and cast slab.
- *
- * @param state The page state.
- * @param options The activity options of the last graph (`activity_options`).
- * @param activity The activity to deselect.
- * @returns The new state.
- */
-export const deselectActivity = (state: DfgState, options: DfgActivityOption[], activity: string): DfgState => {
-  const activities = { ...state.activities };
-  const types = options.find((o) => o.activity === activity)?.object_types.filter((t) => t.selected_type) ?? [];
-  for (const t of types) {
-    const current =
-      activities[t.object_type] ??
-      options.filter((o) => o.object_types.some((x) => x.object_type === t.object_type && x.included)).map((o) => o.activity);
-    activities[t.object_type] = current.filter((a) => a !== activity);
-  }
-  return { ...state, activities };
-};
-
-/** Sidebar and graph of one log. */
-const DfgContent = ({ ocelId }: { ocelId: string }) => {
-  const [stored, setStored] = usePageState<DfgState>(`dfg.v6.${ocelId}`, DEFAULT_STATE);
-  // Settings saved by an older version may lack fields: fill them with the defaults.
-  const state = useMemo(() => ({ ...DEFAULT_STATE, ...stored }), [stored]);
-  const setState = useCallback(
-    (update: (s: DfgState) => DfgState) => setStored((s) => update({ ...DEFAULT_STATE, ...s })),
-    [setStored],
-  );
-  const [sidebar, setSidebar] = usePageState<SidebarState>("dfg.sidebar", { width: SIDEBAR_WIDTH.initial, hidden: false });
-  const [height, setHeight] = usePageState<number>("dfg.height", GRAPH_HEIGHT.initial);
-  // Double click on an arc removes it (Nina, 2026-11-15; double click since 2026-11-20), at once and without a new layout if nothing else waits
-  // (Nina, 2026-11-17): it only takes arcs out, in the browser.
-  const removeNow = useRef(false);
-  const onRemoveArc = useCallback(
-    (arc: LaidOutArc) => {
-      removeNow.current = true;
-      setState((s) => removeArc(s, { object_type: arc.objectType, source: arc.sourceActivity, target: arc.targetActivity }));
-    },
-    [setState],
-  );
-  // Double click on an activity node deselects it for every object type (Nina, 2026-11-19); applied after the usual
-  // 2 s wait, like a checkbox in the sidebar.
-  const options = useRef<DfgActivityOption[]>([]);
-  const onDeselectActivity = useCallback(
-    (activity: string) => setState((s) => deselectActivity(s, options.current, activity)),
-    [setState],
-  );
-  // The graph follows the settings 2 s after the last change, so that several can be changed first (Nina,
-  // 2026-11-17); the controls show the new values at once. "Update now" in the toolbar skips the wait.
-  const [applied, pending, applyNow] = useDebounced(state, RECALCULATION_DELAY_MS);
-  const lastApplied = useRef(applied);
-  useEffect(() => {
-    if (!removeNow.current) return;
-    removeNow.current = false;
-    // Apply a removal at once only if it is the only change waiting.
-    if (onlyRemovedDiffers(lastApplied.current, state)) applyNow();
-  }, [state, applyNow]);
-  // Only arcs removed by hand changed since the last drawing: keep the layout (`DfgGraph`, `keepLayout`).
-  const keepLayout = useMemo(() => onlyRemovedDiffers(lastApplied.current, applied), [applied]);
-  useEffect(() => {
-    lastApplied.current = applied;
-  }, [applied]);
-  const request = useMemo(() => toRequest(applied), [applied]);
-  const { data: base, error, isFetching } = useQuery({
-    queryKey: ["locationBasedOcpm", "dfg", ocelId, request],
-    queryFn: ({ signal }) => getDirectlyFollowsGraph(ocelId, request, undefined, undefined, signal),
-    placeholderData: keepPreviousData,
-  });
-  // Arc threshold, arc count, removed arcs and Stay connected: in the browser, without a request (Nina, 2026-11-15).
-  const arcs = useMemo(() => arcSettings(applied), [applied]);
-  const data = useMemo(() => (base ? applyArcSettings(base, arcs) : undefined), [base, arcs]);
-  options.current = data?.activity_options ?? [];
-  // Object type colours from the module-wide order, the same on every page (Nina, 2026-11-23): handling-unit types
-  // get the signature colours first, the other types paler colours (Nina, 2026-11-15).
-  // Downloads are always light (white background), so they get the light colours (Nina, 2026-11-23).
-  const { colours, exportColours } = useObjectTypeColours(ocelId, true);
-
-  // The sidebar's checkboxes show the current selection while the graph still shows the applied one.
-  const sidebarGraph = useMemo(
-    () => (data ? pendingSelection(data, state.objectTypes, state.activities) : undefined),
-    [data, state.objectTypes, state.activities],
-  );
-
-  if (error) return <Alert color="red">{errorText(error)}</Alert>;
-  if (!data || !sidebarGraph) return <Loader size="sm" />;
-  return (
-    <Group align="stretch" wrap="nowrap" gap={6}>
-      <Stack gap={6} style={{ flex: 1, minWidth: 0 }}>
-        <DfgToolbar
-          graph={data}
-          state={state}
-          setState={setState}
-          pending={pending}
-          onApplyNow={applyNow}
-          sidebarHidden={sidebar.hidden}
-          onToggleSidebar={() => setSidebar((s) => ({ ...s, hidden: !s.hidden }))}
-        />
-        <Box style={{ opacity: isFetching ? 0.6 : 1 }}>
-          <DfgGraph
-            graph={data}
-            colours={colours}
-            exportColours={exportColours}
-            direction={applied.direction}
-            arcLabel={applied.arcLabel}
-            compact={applied.compact}
-            paper={applied.paper}
-            height={height}
-            onRemoveArc={onRemoveArc}
-            onDeselectActivity={onDeselectActivity}
-            keepLayout={keepLayout}
-            stateKey={`dfg.view.${ocelId}`}
-          />
-          <HeightHandle height={height} onChange={setHeight} />
-        </Box>
+  const runs = nodes === "visits" ? "locations" : nodes;
+  const makeRequest = useCallback((state: DfgState) => toRequest(state, runs), [runs]);
+  if (nodes === "visits")
+    return (
+      <Stack gap="md">
+        <VisitsGraph ocelId={ocelId} nodesSwitch={nodesSwitch} selected={chosen} onSelect={toggle} />
+        <LocationInspector ocelId={ocelId} location={chosen} />
       </Stack>
-      {!sidebar.hidden && (
-        <>
-          <ResizeHandle width={sidebar.width} onChange={(width) => setSidebar((s) => ({ ...s, width }))} />
-          {/* Ends with the bottom of the graph (above the height grab bar, 10 px). */}
-          <Box w={sidebar.width} mb={10} style={{ flexShrink: 0, minHeight: 0, position: "relative" }}>
-            <Box style={{ position: "absolute", inset: 0 }}>
-              <DfgSettings
-                graph={sidebarGraph}
-                baseArcs={base?.arcs ?? []}
-                colours={colours}
-                state={state}
-                setState={setState}
-                footer={base && <DfgSave ocelId={ocelId} base={base} applied={applied} pending={pending} />}
-                stateKey={`dfg.sidebar.${ocelId}`}
-              />
-            </Box>
-          </Box>
-        </>
-      )}
-    </Group>
+    );
+  const activities = nodes === "activities";
+  const keys = NODE_KEYS[nodes];
+  const graph = (
+    <DfgWorkbench
+      key={nodes}
+      ocelId={ocelId}
+      stateKey={`${keys.state}.${ocelId}`}
+      sidebarKey={`${keys.sidebar}.${ocelId}`}
+      viewKey={`${keys.view}.${ocelId}`}
+      initial={activities ? DEFAULT_STATE : DEFAULT_LOCATION_STATE}
+      queryKey={["locationBasedOcpm", "dfg", ocelId, nodes]}
+      fetchGraph={(request, signal) => getDirectlyFollowsGraph(ocelId, request, undefined, undefined, signal)}
+      request={makeRequest}
+      toolbarExtra={nodesSwitch}
+      footer={(base, applied, pending) => <DfgSave ocelId={ocelId} base={base} applied={applied} pending={pending} nodes={nodes} />}
+      fileName={keys.file}
+      onSelectActivity={activities ? undefined : toggle}
+      selectedActivity={activities ? undefined : chosen}
+    />
+  );
+  if (activities) return graph;
+  return (
+    <Stack gap="md">
+      {graph}
+      <LocationInspector ocelId={ocelId} location={chosen} />
+    </Stack>
   );
 };
 
 /** The page. */
 export default function DirectlyFollowsGraphPage() {
-  return <ModulePage title="Directly-follows graph">{({ ocelId }) => <DfgContent ocelId={ocelId} />}</ModulePage>;
+  return <ModulePage title="Directly-follows graph">{({ ocelId }) => <DfgPage ocelId={ocelId} />}</ModulePage>;
 }

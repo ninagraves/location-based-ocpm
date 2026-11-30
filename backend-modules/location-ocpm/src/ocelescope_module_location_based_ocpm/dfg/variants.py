@@ -197,6 +197,48 @@ CANDIDATE = "candidate"
 PSEUDO_SEPARATOR = "\x1f"
 
 
+def _ranked_before(objects: str, first_time: str, variant: str, other: str) -> pl.Expr:
+    """True if the variant in the columns (objects, first_time, variant) is ranked before v*, whose columns carry the
+    suffix `other` (`variant_ranking`: more objects first, then the earlier first time, then the variant)."""
+    o, t, v = pl.col(objects), pl.col(first_time), pl.col(variant)
+    o2, t2, v2 = pl.col(d.OBJECTS + other), pl.col(FIRST_TIME + other), pl.col(d.VARIANT + other)
+    return (o > o2) | ((o == o2) & ((t < t2) | ((t == t2) & (v < v2))))
+
+
+def _first_times_without(
+    variants: pl.DataFrame, pairs: pl.DataFrame, candidates: pl.DataFrame
+) -> pl.DataFrame:
+    """The first time of a variant without the objects that have a candidate: per (object type, candidate, variant)
+    of `pairs`, the earliest first time of the variant's objects that do not have the candidate.
+
+    The variant's objects are numbered k = 0, 1, ... by first time. The objects with the candidate have the numbers
+    k_0 < k_1 < ...; the first object without it has the smallest number not among them, which is the number of
+    i with k_i = i (all k_i = i form a prefix, since the k_i are distinct and increasing). Example: the objects 0, 1
+    and 3 have the candidate, so object 2 is the first without it. Pairs whose objects all have the candidate get no
+    row. (Vectorised on 2026-11-29: the former walk along k took a round per object and 9 s on the steel log.)
+    """
+    ordered = variants.sort(c.OBJECT_TYPE, d.VARIANT, FIRST_TIME, d.OBJECT).with_columns(
+        pl.int_range(pl.len()).over(c.OBJECT_TYPE, d.VARIANT).alias("_k")
+    )
+    keys = [c.OBJECT_TYPE, CANDIDATE, d.VARIANT]
+    first_free = (
+        candidates.join(ordered.select(d.OBJECT, c.OBJECT_TYPE, d.VARIANT, "_k"), on=[d.OBJECT, c.OBJECT_TYPE])
+        .join(pairs.select(keys), on=keys, how="semi")
+        .group_by(keys)
+        .agg((pl.col("_k").sort() == pl.int_range(pl.len())).sum().alias("_free"))
+    )
+    return (
+        pairs.select(keys)
+        .join(first_free, on=keys, how="left")
+        .with_columns(pl.col("_free").fill_null(0))
+        .join(
+            ordered.select(c.OBJECT_TYPE, d.VARIANT, pl.col("_k").alias("_free"), pl.col(FIRST_TIME).alias("_new_time")),
+            on=[c.OBJECT_TYPE, d.VARIANT, "_free"],
+        )
+        .select(*keys, "_new_time")
+    )
+
+
 def added_activity_thresholds(
     traces: pl.DataFrame, variants: pl.DataFrame, included: Mapping[str, Collection[str]]
 ) -> pl.DataFrame:
@@ -208,8 +250,15 @@ def added_activity_thresholds(
     Example: coils project on (roll, crane move); "label" occurs in 2 of 5 coils, which then get the variant
     (roll, label, crane move) of 2 objects, ranked first -> 1 %.
 
-    Implemented with one row per (object, deselected activity of the object): every candidate becomes a pseudo
-    object type "type␟activity", so the ranking runs once for all candidates.
+    How it is computed without ranking all variants once per candidate (that took 57 million rows for the 2,160
+    locations and 26,000 handling units of a type in the location DFG of a large log; 2026-11-29):
+    - Only the objects with $a$ change their variant, and exactly their new variants contain $a$; the best ranked of
+      them, $v^*$, decides. It comes from ranking the changed objects alone, one pseudo object type per candidate.
+    - The objects ranked before $v^*$ are those of the unchanged variants ranked before it: the original ranking's
+      variants ranked before $v^*$ (a running sum over the original ranking with $v^*$ sorted in), corrected for the
+      variants that lost objects with $a$ (fewer objects, possibly a later first time: `_first_times_without`).
+    - The total is the type's objects with a projected variant, minus those with $a$ among them, plus all objects
+      with $a$.
 
     Args:
         traces: Object traces of the selected types before the projection (after removing event categories).
@@ -247,25 +296,85 @@ def added_activity_thresholds(
     )
     pseudo = pl.concat_str(c.OBJECT_TYPE, pl.lit(PSEUDO_SEPARATOR), CANDIDATE)
     changed = object_variants(changed_rows.with_columns(pseudo.alias(c.OBJECT_TYPE)).sort(d.OBJECT, d.POSITION))
-    # Unchanged objects keep their variant, once per candidate of their type.
-    per_type = candidates.select(c.OBJECT_TYPE, CANDIDATE).unique()
-    unchanged = (
-        variants.join(per_type, on=c.OBJECT_TYPE)
-        .join(candidates, on=[d.OBJECT, c.OBJECT_TYPE, CANDIDATE], how="anti")
-        .with_columns(pseudo.alias(c.OBJECT_TYPE))
-        .drop(CANDIDATE)
-    )
-    ranking = variant_ranking(pl.concat([changed, unchanged.select(changed.columns)]))
     split = pl.col(c.OBJECT_TYPE).str.split_exact(PSEUDO_SEPARATOR, 1)
-    return (
-        activity_variant_thresholds(ranking)
+    # v* per candidate: the best ranked new variant (all of them contain the candidate).
+    best = (
+        variant_ranking(changed)
+        .filter(pl.col(RANK) == 1)
         .with_columns(split.struct.field("field_0").alias("_type"), split.struct.field("field_1").alias(CANDIDATE))
-        .filter(pl.col(c.ACTIVITY) == pl.col(CANDIDATE))
         .select(
             pl.col("_type").alias(c.OBJECT_TYPE),
-            c.ACTIVITY,
-            pl.col("needed").cast(pl.Float64),
-            pl.col("needed_exact").cast(pl.Float64),
+            CANDIDATE,
+            pl.col(d.OBJECTS).alias(d.OBJECTS + "_b"),
+            pl.col(FIRST_TIME).alias(FIRST_TIME + "_b"),
+            pl.col(d.VARIANT).alias(d.VARIANT + "_b"),
         )
-        .sort(c.OBJECT_TYPE, c.ACTIVITY)
     )
+    n_changed = candidates.group_by(c.OBJECT_TYPE, CANDIDATE).agg(pl.len().alias("_changed"))
+    ranking = variant_ranking(variants).select(c.OBJECT_TYPE, d.VARIANT, d.OBJECTS, FIRST_TIME)
+    totals = ranking.group_by(c.OBJECT_TYPE).agg(pl.col(d.OBJECTS).sum().alias("_total"))
+    # Objects of the original ranking before v*: sort v* into the ranking and sum the objects before it.
+    merged = (
+        pl.concat(
+            [
+                ranking.with_columns(pl.lit(None, pl.String).alias(CANDIDATE)),
+                best.select(
+                    c.OBJECT_TYPE,
+                    pl.col(d.VARIANT + "_b").alias(d.VARIANT),
+                    pl.col(d.OBJECTS + "_b").alias(d.OBJECTS),
+                    pl.col(FIRST_TIME + "_b").alias(FIRST_TIME),
+                    CANDIDATE,
+                ),
+            ],
+            how="vertical_relaxed",
+        )
+        .sort([c.OBJECT_TYPE, d.OBJECTS, FIRST_TIME, d.VARIANT], descending=[False, True, False, False])
+        .with_columns(
+            pl.when(pl.col(CANDIDATE).is_null()).then(pl.col(d.OBJECTS)).otherwise(0).cum_sum().over(c.OBJECT_TYPE).alias("_before")
+        )
+        .filter(pl.col(CANDIDATE).is_not_null())
+        .select(c.OBJECT_TYPE, CANDIDATE, "_before")
+    )
+    # Variants that lose objects with the candidate: (type, candidate, variant, lost objects).
+    affected = (
+        candidates.join(variants.select(d.OBJECT, c.OBJECT_TYPE, d.VARIANT), on=[d.OBJECT, c.OBJECT_TYPE])
+        .group_by(c.OBJECT_TYPE, CANDIDATE, d.VARIANT)
+        .agg(pl.len().alias("_lost"))
+        .join(ranking, on=[c.OBJECT_TYPE, d.VARIANT])
+        .with_columns((pl.col(d.OBJECTS) - pl.col("_lost")).alias("_left"))
+    )
+    remaining = affected.filter(pl.col("_left") > 0)
+    affected = affected.join(
+        _first_times_without(variants, remaining, candidates), on=[c.OBJECT_TYPE, CANDIDATE, d.VARIANT], how="left"
+    ).join(best, on=[c.OBJECT_TYPE, CANDIDATE])
+    before_old = _ranked_before(d.OBJECTS, FIRST_TIME, d.VARIANT, "_b")
+    before_new = (pl.col("_left") > 0) & _ranked_before("_left", "_new_time", d.VARIANT, "_b").fill_null(False)
+    corrections = affected.group_by(c.OBJECT_TYPE, CANDIDATE).agg(
+        (pl.when(before_new).then(pl.col("_left")).otherwise(0) - pl.when(before_old).then(pl.col(d.OBJECTS)).otherwise(0))
+        .sum()
+        .alias("_correction"),
+        pl.col("_lost").sum().alias("_lost"),
+    )
+    step = 10.0**EXACT_DECIMALS
+    share = (
+        best.select(c.OBJECT_TYPE, CANDIDATE)
+        .join(merged, on=[c.OBJECT_TYPE, CANDIDATE], how="left")
+        .join(corrections, on=[c.OBJECT_TYPE, CANDIDATE], how="left")
+        .join(n_changed, on=[c.OBJECT_TYPE, CANDIDATE], how="left")
+        .join(totals, on=c.OBJECT_TYPE, how="left")
+        .with_columns(pl.col("_before", "_correction", "_lost", "_total").fill_null(0))
+        .with_columns(
+            (
+                (pl.col("_before") + pl.col("_correction")) * 100 / (pl.col("_total") - pl.col("_lost") + pl.col("_changed"))
+            ).alias("share")
+        )
+    )
+    return share.select(
+        c.OBJECT_TYPE,
+        pl.col(CANDIDATE).alias(c.ACTIVITY),
+        pl.min_horizontal(pl.col("share").round(6).floor() + 1, pl.lit(100.0)).cast(pl.Float64).alias("needed"),
+        pl.min_horizontal(((pl.col("share") * step).round(6).floor() + 1) / step, pl.lit(100.0))
+        .round(EXACT_DECIMALS)
+        .cast(pl.Float64)
+        .alias("needed_exact"),
+    ).sort(c.OBJECT_TYPE, c.ACTIVITY)

@@ -4,6 +4,7 @@ import { MapPinnedIcon } from "lucide-react";
 import Configuration from "./routes/Configuration";
 import DirectlyFollowsGraph from "./routes/DirectlyFollowsGraph";
 import Instances from "./routes/Instances";
+import Visits from "./routes/Visits";
 
 const configurationRoute = defineModuleRoute({
   name: "configuration",
@@ -19,6 +20,14 @@ const dfgRoute = defineModuleRoute({
   component: DirectlyFollowsGraph,
 });
 
+// The page "Location graph" was merged into the DFG page (Nodes: Visits; Nina, 2026-11-29).
+const visitsRoute = defineModuleRoute({
+  name: "visits",
+  label: "Visits",
+  requiresOcel: true,
+  component: Visits,
+});
+
 const instancesRoute = defineModuleRoute({
   name: "instances",
   label: "Instances",
@@ -32,5 +41,5 @@ export default defineModule({
   description: "Location-based object-centric process mining for production and logistics",
   authors: [{ name: "Nina Graves" }],
   icon: MapPinnedIcon,
-  routes: [configurationRoute, dfgRoute, instancesRoute],
+  routes: [configurationRoute, dfgRoute, visitsRoute, instancesRoute],
 });

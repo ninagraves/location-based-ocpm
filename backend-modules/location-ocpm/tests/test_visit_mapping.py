@@ -3,7 +3,7 @@ example and the extra traces in data/mapping_example/ (κ_max = 3, V = {T}, W = 
 note `claude_notes/visit-mapping-sets.md` (sections 5.2, 6.6) and Nina's target resolutions (4.1).
 S6, the mapping metrics and the agreement under vl_V are archived (`tests/archive/test_archive_visit_mapping.py`)."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
@@ -25,7 +25,9 @@ from ocelescope_module_location_based_ocpm.visit_mapping.strategies import (
     DEFAULT_LAMBDA,
     STRATEGIES,
     cost_optimal,
+    no_vehicle_absorption,
 )
+from ocelescope_module_location_based_ocpm.visit_mapping.sweep import later_wins
 from ocelescope_module_location_based_ocpm.visit_mapping.traces import split_traces
 from ocelescope_module_location_based_ocpm.visits.context import location_context
 from ocelescope_module_location_based_ocpm.visits.visit_location import visit_location
@@ -115,8 +117,47 @@ def test_s1_misses_only_b8(analyses):
     assert result["b8"] == "(A e35-e40) (B e41-e41)"
 
 
-def test_s4_later_wins(analyses):
-    result = sequences(by_key(analyses, "S4").mapping)
+def vehicle_trace() -> pl.DataFrame:
+    """One handling unit v1 whose vehicle visit (T) has excursions, as the crane visits of htu-20150507 in the steel
+    log: T A1 T B1 B1 T T A1 T."""
+    locations = ["T", "A1", "T", "B1", "B1", "T", "T", "A1", "T"]
+    return pl.DataFrame(
+        {
+            "event": [f"v{i}" for i in range(1, len(locations) + 1)],
+            "hu": "v1",
+            "object_type": "sheet",
+            "time": [datetime(2026, 1, 1, i) for i in range(1, len(locations) + 1)],
+            "activity": "move",
+            "is_movement": True,
+            "is_transformation": False,
+            "loc": locations,
+            "ploc": [None, *locations[:-1]],
+        },
+        schema=MAPPING_SCHEMA,
+    )
+
+
+def test_s4_vehicle_visits_never_absorb():
+    """S4 (Nina, 2026-11-29): a vehicle-only visit absorbs no excursion; the base strategy decides the rest.
+
+    v1 = T A1 T B1 B1 T T A1 T (κ = 3, T ∈ V): S1 lets the T visit absorb A1 and B1 B1; S4 (base S1) cuts T before
+    every excursion, so A1 and B1 become visits of their own.
+    """
+    options = {**OPTIONS, "processing": []}
+    s1 = sequences(derive_mapping_set(vehicle_trace(), **options, strategy="S1").mapping)["v1"]
+    s4 = sequences(derive_mapping_set(vehicle_trace(), **options, strategy="S4").mapping)["v1"]
+    s4_s5 = sequences(derive_mapping_set(vehicle_trace(), **options, strategy=no_vehicle_absorption(cost_optimal(0.75))).mapping)["v1"]
+    assert s1 == "(T v1-v9)"
+    assert s4 == "(T v1-v1) (A v2-v2) (T v3-v3) (B v4-v5) (T v6-v7) (A v8-v8) (T v9-v9)"
+    assert s4_s5 == s4  # no other choice is left: every visit of v1 but A and B is a vehicle visit
+    # On the mapping example no vehicle visit absorbs anything under S1, so S4 (base S1) is S1 there.
+    assert sequences(derive_mapping_set(RELATIONS, **OPTIONS, strategy="S4").mapping) == sequences(
+        derive_mapping_set(RELATIONS, **OPTIONS, strategy="S1").mapping
+    )
+
+
+def test_former_s4_later_wins_is_still_a_rule():
+    result = sequences(derive_mapping_set(RELATIONS, **OPTIONS, strategy=later_wins).mapping)
     assert result["b1"] == "(A e3-e5) (B e7-e7) (T e8-e14)"
     assert result["b8"] == "(A e35-e35) (B e36-e41)"
     assert result["b7"] == B7_OPTION_2
@@ -323,7 +364,7 @@ def test_visit_mapping_refuses_non_disjoint_or_non_covering_sets(analyses):
 def test_excursion_duration_splits_two_visits_of_the_running_example():
     """Concept (Deriving Visits, κ = 3, Δ_max = 2 h): m16 (c6 at A, e26-e30) splits into e26 and e30, m4
     (c1 on T, e8-e14) into e8 and e13-e14; all other maximal visits stay (the mapping example still names c1 and c6 b1 and b6)."""
-    from datetime import timedelta
+    from datetime import datetime, timedelta
 
     def visits(**kwargs) -> set[tuple]:
         """The maximal visits as (hu, high-level location, first event, last event); ⊥ as "⊥"."""

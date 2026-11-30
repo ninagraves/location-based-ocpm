@@ -14,6 +14,9 @@ Combination of the criteria:
   weight always means "good in the criterion's direction").
 Ties are broken like S1: the segmentation whose first visit is longest (then the next, and so on).
 
+Optional hard rule `vehicle_visits_never_absorb` (S4, Nina 2026-11-29): a segment that starts in a vehicle-only
+maximal visit (`Trace.vehicle_only`) may not span an excursion, i.e. it ends with the uninterrupted run it starts.
+
 Optional hard rule `no_sacrifice_to_vehicles` (R1 of the note): a visit at hl ∈ HL without stops must be a
 vehicle visit, i.e. it may not take relations at non-vehicle locations; such segments are infeasible. The
 uninterrupted runs are always feasible, so there is always a solution.
@@ -123,6 +126,7 @@ class GlobalStrategy:
         weights: Weight per criterion key (only for "weighted"; missing keys weigh 1).
         no_sacrifice_to_vehicles: The hard rule R1.
         name: Shown in tables.
+        vehicle_visits_never_absorb: Vehicle-only visits absorb no excursion (S4 on top of this strategy).
     """
 
     criteria: Sequence[str | tuple[str, Direction]]
@@ -130,6 +134,7 @@ class GlobalStrategy:
     weights: Mapping[str, float] = field(default_factory=dict)
     no_sacrifice_to_vehicles: bool = False
     name: str = "custom"
+    vehicle_visits_never_absorb: bool = False
 
     def resolved(self) -> list[tuple[str, Criterion, float]]:
         """The criteria as (key, criterion with the effective direction, sign), sign = +1 for min, -1 for max."""
@@ -259,13 +264,15 @@ def _key(cost: tuple[float, ...]) -> tuple[float, ...]:
     return tuple(round(x, 9) for x in cost)
 
 
-def valid_ends(trace: Trace, first: int) -> list[int]:
+def valid_ends(trace: Trace, first: int, vehicle_visits_never_absorb: bool = False) -> list[int]:
     """All q such that [first, q] is a valid segment (see the module docstring); empty if `first` cannot
     start a visit.
 
     Args:
         trace: The trace.
         first: Candidate first position p.
+        vehicle_visits_never_absorb: In a vehicle-only maximal visit only the uninterrupted run from `first` is
+            valid (S4).
 
     Returns:
         list[int]: The valid last positions, ascending.
@@ -275,11 +282,14 @@ def valid_ends(trace: Trace, first: int) -> list[int]:
         return []
     visit = trace.maximal[first]
     n = len(trace)
-    return [
+    ends = [
         q
         for q in range(first, visit.last + 1)
         if trace.at(q, h) and (q == n - 1 or not trace.at(q + 1, h))
     ]
+    if vehicle_visits_never_absorb and trace.vehicle_only(visit):
+        return ends[:1]  # the end of the uninterrupted run
+    return ends
 
 
 def optimal_segmentation(
@@ -300,7 +310,7 @@ def optimal_segmentation(
     best[n] = (tuple(0.0 for _ in range(width)), n)
     for i in range(n - 1, -1, -1):
         for q in reversed(
-            valid_ends(trace, i)
+            valid_ends(trace, i, strategy.vehicle_visits_never_absorb)
         ):  # longest first: ties keep the longer segment (S1)
             rest = best[q + 1]
             cost = segment_cost(segment_stats(trace, i, q), strategy)

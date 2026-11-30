@@ -108,13 +108,19 @@ def removed_events(categories: pl.DataFrame, excluded: Collection[str]) -> pl.Da
     return categories.filter(in_any & ~in_selected).select(c.EVENT)
 
 
-def remove_categories(traces: pl.DataFrame, categories: pl.DataFrame, excluded: Collection[str]) -> pl.DataFrame:
+def remove_categories(
+    traces: pl.DataFrame, categories: pl.DataFrame, excluded: Collection[str], kept_activities: Collection[str] = ()
+) -> pl.DataFrame:
     """Remove the events whose categories are all deselected from the traces (projection).
+
+    Activities in `kept_activities` keep all their events (Nina, 2026-11-29: checking an activity in the list
+    overrides the event categories that were switched off before, e.g. "load truck" with Move to vehicle off).
 
     Args:
         traces: Object traces (`traces.object_traces`), sorted by object and position.
         categories: `event_categories`.
         excluded: Deselected category keys.
+        kept_activities: Activities whose events stay whatever their categories.
 
     Returns:
         pl.DataFrame: The kept rows, same columns and order, with `position` renumbered from 1 per object.
@@ -122,6 +128,9 @@ def remove_categories(traces: pl.DataFrame, categories: pl.DataFrame, excluded: 
     if not [k for k in excluded if k in CATEGORIES]:
         return traces
     removed = removed_events(categories, excluded)
+    kept = traces.filter(pl.col(c.ACTIVITY).is_in(list(kept_activities))).select(c.EVENT) if kept_activities else None
+    if kept is not None and not kept.is_empty():
+        removed = removed.join(kept, on=c.EVENT, how="anti")
     return (
         traces.join(removed, on=c.EVENT, how="anti", maintain_order="left")
         .with_columns(pl.int_range(1, pl.len() + 1, dtype=pl.UInt32).over(d.OBJECT).alias(d.POSITION))

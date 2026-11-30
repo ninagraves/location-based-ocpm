@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Literal
 
 import polars as pl
 from ocelescope import OCEL
@@ -28,6 +29,7 @@ from .arcs import (
 )
 from .categories import CATEGORIES, DEFAULT_EXCLUDED, category_counts, counts_by_group, event_categories, grouped_category_counts, remove_categories
 from .connectivity import CONNECTING, stay_connected
+from .location_nodes import NodeStat
 from .nodes import activity_frequencies, involved_object_types, shown_activities
 from .projection import default_activities, handling_unit_event_counts, project_traces, type_activity_counts
 from .traces import considered_objects, object_traces
@@ -47,6 +49,9 @@ DEFAULT_ARC_THRESHOLD = 50.0
 DEFAULT_VARIANT_THRESHOLD = 80.0
 #: Default of "Stay connected" (Nina, 2026-11-15).
 DEFAULT_STAY_CONNECTED = True
+#: What the nodes of the graph are: activities, or the location runs of the handling units (`location_runs.py`) at
+#: loc^k ("locations") or at hl^k ("high_level_locations").
+NodeKind = Literal["activities", "locations", "high_level_locations"]
 
 
 class TypeSetting(BaseModel):
@@ -119,6 +124,12 @@ class DfgRequest(BaseModel):
         excluded_categories: Deselected event categories (`categories.CATEGORIES` keys); an event is removed from
             the traces first if all its categories are deselected. Default: Movements, Move to vehicle and Move to storage
             (`categories.DEFAULT_EXCLUDED`).
+        category_overrides: Activities checked by hand that keep all their events although event categories they
+            belong to are deselected (Nina, 2026-11-29; the page adds an activity when it is checked and drops it
+            when a category of its events is switched off again).
+        nodes: "activities" (default), "locations" or "high_level_locations": nodes are the location runs of the
+            handling units at loc^k or hl^k (`location_runs.py`; Nina, 2026-11-29); `activities` then selects
+            locations, and the event categories do not apply.
     """
 
     object_types: list[str] | None = None
@@ -130,6 +141,8 @@ class DfgRequest(BaseModel):
     stay_connected: bool = DEFAULT_STAY_CONNECTED
     removed_arcs: list[ArcKey] = Field(default_factory=list)
     excluded_categories: list[str] = Field(default_factory=lambda: list(DEFAULT_EXCLUDED))
+    category_overrides: list[str] = Field(default_factory=list)
+    nodes: NodeKind = "activities"
 
 
 class DfgObjectType(BaseModel):
@@ -308,6 +321,7 @@ class DirectlyFollowsGraph(BaseModel):
         arc_count_max: Largest number of arcs of one selected type left by the arc threshold (slider maximum).
         removed_arcs: The arcs removed by hand that exist in the current graph's traces, with their counts.
         event_categories: The event categories with their events and whether they are selected.
+        node_stats: Statistics of the location nodes (`location_nodes.node_stats`; empty for activities).
     """
 
     object_types: list[DfgObjectType]
@@ -318,6 +332,7 @@ class DirectlyFollowsGraph(BaseModel):
     arc_count_max: int = 0
     removed_arcs: list[DfgArc] = Field(default_factory=list)
     event_categories: list[DfgEventCategory] = Field(default_factory=list)
+    node_stats: list[NodeStat] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -333,7 +348,11 @@ class LogFrames:
         type_activities: `projection.type_activity_counts` (None = computed when needed).
         hu_events: `projection.handling_unit_event_counts` (None = computed when needed).
         categories: `categories.event_categories` (None = no categories: nothing can be removed by them).
-        category_badges: `_category_badges` (None = computed when needed).
+        category_badges: `_category_badges` (None = computed when needed); for location nodes the kind badges
+            (`location_nodes.kind_badges`).
+        default_counts: The ranking the default activity selection picks from (columns object_type, activity, events;
+            `location_nodes.default_counts` for location nodes); None = `type_activities` (most events first).
+        node_stats: Statistics of the location nodes, passed on to the graph (`location_nodes.node_stats`).
     """
 
     e2o: pl.DataFrame
@@ -345,6 +364,8 @@ class LogFrames:
     hu_events: dict[str, int] | None = None
     categories: pl.DataFrame | None = None
     category_badges: tuple[dict[tuple, dict[str, int]], dict[tuple, dict[str, int]]] | None = None
+    default_counts: pl.DataFrame | None = None
+    node_stats: list[NodeStat] | None = None
 
 
 def log_frames(ocel: OCEL, derivation: Derivation) -> LogFrames:
@@ -481,6 +502,7 @@ def included_traces(
     traces: pl.DataFrame | None = None,
     activities: Mapping[str, Collection[str]] | None = None,
     excluded_categories: Collection[str] = (),
+    category_overrides: Collection[str] = (),
 ) -> IncludedTraces:
     """Steps 1 to 3: traces of the selected types, event categories, activity projection, variant filter.
 
@@ -493,6 +515,7 @@ def included_traces(
         activities: Selected activities per object type; a missing type gets `projection.default_activities` (from
             the activities with events left after the event categories, `activities_with_events`).
         excluded_categories: Deselected event categories.
+        category_overrides: Activities that keep all their events whatever their categories.
 
     Returns:
         IncludedTraces: The intermediate results.
@@ -508,9 +531,11 @@ def included_traces(
     hu_types = set(frames.objects.filter(pl.col(d.OBJECT).is_in(hu))[c.OBJECT_TYPE].unique().to_list())
     shared = [t for t in settings if t in hu_types]
     if frames.categories is not None:
-        traces = remove_categories(traces, frames.categories, excluded_categories)
+        traces = remove_categories(traces, frames.categories, excluded_categories, category_overrides)
     # Defaults only from the activities with events left after the event categories (Nina, 2026-11-19).
     left = activities_with_events(type_activities, traces)
+    if frames.default_counts is not None:  # e.g. locations: ranked by processing and transforming, vehicles left out
+        left = frames.default_counts.join(left.select(c.OBJECT_TYPE, c.ACTIVITY), on=[c.OBJECT_TYPE, c.ACTIVITY], how="semi", maintain_order="left")
     included = default_activities(left, [t for t in settings if t not in (activities or {})], shared)
     included.update({t: list(a) for t, a in (activities or {}).items() if t in settings})
     projected = project_traces(traces, included)
@@ -538,6 +563,7 @@ def directly_follows_graph(
     removed: Collection[tuple[str, str | None, str | None]] = (),
     excluded_categories: Collection[str] = (),
     arc_total: int | None = None,
+    category_overrides: Collection[str] = (),
 ) -> DirectlyFollowsGraph:
     """The directly-follows graph of the selected object types.
 
@@ -558,6 +584,7 @@ def directly_follows_graph(
             activity selection).
         arc_total: Arcs (display) in "general" mode: one limit shared by the types without an own arc count
             (`arcs.arc_count_filter`); None = per type.
+        category_overrides: Activities that keep all their events whatever their categories (`DfgRequest`).
 
     Returns:
         DirectlyFollowsGraph: Object types, activity nodes and shown arcs.
@@ -566,7 +593,7 @@ def directly_follows_graph(
     if selection is None:
         selection = default_selection(frames.objects, hu)
     settings = {s.object_type: s for s in selection}
-    steps = included_traces(frames, selection, traces, activities, excluded_categories)
+    steps = included_traces(frames, selection, traces, activities, excluded_categories, category_overrides)
     type_activities, shared, included = steps.type_activities, steps.shared, steps.included
     unprojected, variants, variant_thresholds = steps.unprojected, steps.variants, steps.variant_thresholds
     kept_traces = steps.kept
@@ -657,6 +684,7 @@ def directly_follows_graph(
         arc_count_max=max(arcs_threshold.values(), default=0),
         removed_arcs=[DfgArc(**row) for row in removed_rows.select(arc_fields).iter_rows(named=True)],
         event_categories=categories,
+        node_stats=frames.node_stats or [],
     )
 
 

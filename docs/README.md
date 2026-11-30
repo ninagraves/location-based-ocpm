@@ -1,7 +1,7 @@
 # Documentation
 
 ## Map
-- `pages/`: one note per page of the module (`overview.md` = the Configuration page with its overview section, `directly-follows-graph.md`, `instances.md`), plus `configuration.md` for the configuration summary and form and `settings-bar.md` for the settings bar on every page; one section per content element.
+- `pages/`: one note per page of the module (`overview.md` = the Configuration page with its overview section, `directly-follows-graph.md`, `location-graph.md` for the locations and visits on the DFG page, `visits.md`, `instances.md`), plus `configuration.md` for the configuration summary and form and `settings-bar.md` for the settings bar on every page; one section per content element.
 - `resources/`: one note per special resource used by several pages (e.g. `location-derivation.md`, later HU timelines).
 - `hosting/`: general tool functionality (architecture, caching, storage, running, testing, dependencies).
 - `archive/`: docs of archived functionality, which the current concept notes no longer have (kept with its code in the backend package `archive/`; not in the tool or the demo notebooks): `visit-overview.md` (visit overview, time inside / outside, four transfer categories, set metrics), `visit-mapping-metrics.md` (S6, metrics of mapping sets, agreement under $vl_{\mathcal{V}}$).

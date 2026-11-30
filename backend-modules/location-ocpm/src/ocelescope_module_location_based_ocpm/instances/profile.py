@@ -19,6 +19,8 @@ The profile is built in small steps, each a function of its own (lazy polars in,
 `hu_profile` joins them (also handling units without events); `query_profile` searches, filters by column, sorts
 and pages it (`ColumnFilter`, `column_info`); `export_frame` gives the folded table with the shown columns.
 `hu_details` gives what an unfolded row of the table shows for one handling unit (names, events, location path).
+The visit columns (V_max and V_map of the settings bar) are joined on by `with_visit_columns` once the visits are
+computed in the background (`instances.visit_profile.visit_profile`).
 """
 
 from collections.abc import Collection, Sequence
@@ -28,6 +30,7 @@ from typing import Literal
 import polars as pl
 
 from ocelescope_module_location_based_ocpm.derivation import columns as c
+from ocelescope_module_location_based_ocpm.instances.visit_profile import VISIT_COLUMNS
 from ocelescope_module_location_based_ocpm.lineage.relations import (
     consumption_events,
     creation_events,
@@ -73,6 +76,8 @@ SORTABLE = (
     "generations_up",
     "generations_down",
     *(f"time_{kind}" for kind in KINDS),
+    # Visit columns (`instances.visit_profile`): only in the profile once the visits are computed.
+    *VISIT_COLUMNS,
 )
 
 #: Columns of the profile that can be filtered and exported (the sortable ones).
@@ -704,6 +709,32 @@ def export_frame(rows: pl.DataFrame, columns: Sequence[str]) -> pl.DataFrame:
         raise ValueError(f"cannot export {', '.join(map(repr, wrong))}")
     ordered = [c.HU, *(col for col in dict.fromkeys(columns) if col != c.HU)]
     return rows.select(ordered)
+
+
+def with_visit_columns(profile: pl.DataFrame, visits: pl.DataFrame) -> pl.DataFrame:
+    """The profile with the visit columns joined on (handling units without visits get nulls).
+
+    Args:
+        profile: Output of `hu_profile`.
+        visits: Output of `instances.visit_profile.visit_profile`.
+
+    Returns:
+        pl.DataFrame: The profile with the columns of `VISIT_COLUMNS`, in the profile's row order.
+    """
+    return profile.join(visits.select(c.HU, *VISIT_COLUMNS), on=c.HU, how="left", maintain_order="left")
+
+
+def available_filters(profile: pl.DataFrame, filters: Sequence[ColumnFilter]) -> list[ColumnFilter]:
+    """The filters on columns the profile has (filters on visit columns wait until the visits are computed).
+
+    Args:
+        profile: The profile.
+        filters: Column filters.
+
+    Returns:
+        list[ColumnFilter]: The filters whose column is in the profile.
+    """
+    return [flt for flt in filters if flt.column in profile.columns]
 
 
 def location_path(trace: pl.DataFrame) -> list[dict]:

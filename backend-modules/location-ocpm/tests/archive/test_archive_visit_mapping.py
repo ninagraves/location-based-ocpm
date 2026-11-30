@@ -37,7 +37,8 @@ from ocelescope_module_location_based_ocpm.visit_mapping.optimal import (
     valid_ends,
 )
 from ocelescope_module_location_based_ocpm.visit_mapping.pipeline import derive_mapping_set
-from ocelescope_module_location_based_ocpm.visit_mapping.strategies import STRATEGIES
+from ocelescope_module_location_based_ocpm.visit_mapping.strategies import STRATEGIES, LocalStrategy
+from ocelescope_module_location_based_ocpm.visit_mapping.sweep import later_wins
 from ocelescope_module_location_based_ocpm.visit_mapping.traces import split_traces
 from ocelescope_module_location_based_ocpm.visits.context import location_context
 from ocelescope_module_location_based_ocpm.visits.visit_location import visit_location
@@ -105,9 +106,18 @@ def analyses():
     return compare_strategies(RELATIONS, **OPTIONS)[1]
 
 
+#: S4 as archived ("later wins"); the key S4 means "no vehicle absorption" since 2026-11-29.
+ARCHIVED_S4 = LocalStrategy(later_wins, "S4 later wins")
+
+
+def archived(key: str):
+    """The strategy a key meant when the metrics were archived."""
+    return ARCHIVED_S4 if key == "S4" else key
+
+
 def by_key(analyses, key: str):
     """The analysis of a strategy key ("S1", ..., "S6")."""
-    name = domain_knowledge().name if key == "S6" else STRATEGIES[key]().name
+    name = domain_knowledge().name if key == "S6" else ARCHIVED_S4.name if key == "S4" else STRATEGIES[key]().name
     return analyses[name]
 
 
@@ -286,7 +296,7 @@ def test_trivial_counts_with_sigma_one():
     # values of the concept thread (|σ| = 1, connecting included): S1 3, S2 28, S3 27, S4 4, S5 (λ = 0.5) 3
     expected = {"S1": 3, "S2": 28, "S3": 27, "S4": 4, "S5": 3}
     for key, n in expected.items():
-        analysis = derive_mapping_set(RELATIONS, **OPTIONS, strategy=key)
+        analysis = derive_mapping_set(RELATIONS, **OPTIONS, strategy=archived(key))
         assert metrics_of(analysis, False).pooled["n_trivial"].item() == n, key
 
 
@@ -354,7 +364,7 @@ def test_share_of_vehicle_relations_on_the_way():
     expected = {"S1": 3, "S2": 10, "S3": 9, "S4": 4, "S5": 3}
     for key, n in expected.items():
         pooled = metrics_of(derive_mapping_set(
-            RELATIONS, **OPTIONS, strategy=key
+            RELATIONS, **OPTIONS, strategy=archived(key)
         )).pooled.row(0, named=True)
         assert (
             pooled["n_vehicle_relations_on_the_way"],

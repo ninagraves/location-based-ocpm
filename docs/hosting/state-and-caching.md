@@ -8,12 +8,14 @@
   - `settings`: the settings bar per log id (`global_settings.GlobalSettings`: level, transformations as processing operations, Locations: low | high); a log without an entry uses the defaults.
   - `cache`: the current derivation per log id (`CachedDerivation(key, derivation)`), i.e. the one of the effective configuration (`global_settings.effective_config`).
   - `recent`: per log id the last `RECENT_PER_LOG` (2) derivations, newest first (`remember`, `recall`), so that switching a setting back does not derive again.
+  - `visit_jobs`: per log id the last `RECENT_PER_LOG` visit computations (`VisitJob(key, derivation_key, settings, future, started)`), newest (= current) first, computed in the background by `visit_jobs.py` (thread pool of 2) whenever a derivation becomes current or a visit setting changes; finished ones are also written to a DuckDB file in the background afterwards (`settings-bar.md`, section "Visits"); the analysis of V_max is computed on first use (`VisitResults.maximal`). Applying a configuration drops the log's jobs.
 - Lifetime: survives page switches and browser reloads; lost with "Reset session" in Ocelescope or a backend restart.
   The frontend keeps what each page looks like in the browser (section "Page state" below).
 - Configuration files: "Download configuration" writes the form as JSON (the `DerivationConfig` schema, tables by file name, not their contents); "Load configuration" fills the form from such a file. Only the form changes; "Apply" is still needed.
 
 ## Cache
-- Key (`state.fingerprint`): SHA-256 over the effective configuration (incl. level; without high-level locations in Locations: low), the log version and the content hashes of the tables the configuration uses.
+- Key (`state.fingerprint`): SHA-256 over the effective configuration (incl. level; with the high-level locations in both modes since 2026-11-29), the log version and the content hashes of the tables the configuration uses.
+- Visit key (`visit_jobs.visit_key`): SHA-256 over the derivation key and the visit settings (`VisitSettings`, incl. ℓ low | high). The instance profile with visit columns, the location graph and its caches are keyed by it.
 - Log version (`configuration_routes.log_version`): which version of the log a request reads: `original`, or `view:<id>` for an Ocelescope view. Ocelescope (since 0.13) never changes an uploaded log; a filter creates a view, whose id is a hash over the log and the filter's operations, and the active view is what requests read by default. Like Ocelescope's `ApiOcel`, `current_derivation` and `POST /{ocel_id}/config` accept `ocel_version=original` and `view_id=<id>`.
 - `POST /{ocel_id}/config` derives, and on success stores the configuration and the cache entry.
 - Content routes depend on `configuration_routes.current_derivation`: it applies the settings (`effective_config`), recomputes the key on every request (cheap, no data read), takes the current or a recent derivation with that key, and derives again only if there is none. Up to `RECENT_PER_LOG` entries per log; the oldest is dropped.
@@ -56,7 +58,13 @@ Keys used by the pages (all with the log id, except settings that hold for every
 | `GET /{ocel_id}/config` | `getConfig` | applied configuration and its notices |
 | `POST /{ocel_id}/config` | `applyConfig` | derive; store only without blocking errors |
 | `GET /{ocel_id}/settings` | `getSettings` | the settings bar's values |
-| `PUT /{ocel_id}/settings` | `updateSettings` | change settings (derives; keeps the previous ones on blocking errors) |
+| `PUT /{ocel_id}/settings` | `updateSettings` | change settings (derives; keeps the previous ones on blocking errors; restarts the visits) |
+| `GET /{ocel_id}/visits/status` | `getVisitStatus` | state of the background visits (never waits) |
+| `GET /{ocel_id}/instances/visits?hu=` | `getHuVisits` | V_map and V_max of one handling unit (waits for the visits) |
+| `POST /{ocel_id}/instances/visit-traces` | `getVisitTraces` | visit-trace figure (Plotly) |
+| `POST /{ocel_id}/location-graph` | `getLocationGraph` | location graph (`location-graph.md`) |
+| `POST /{ocel_id}/location-graph/visits` | `getVisitDfg` | DFG of the visits to a location |
+| `POST /{ocel_id}/location-graph/profile` | `getLocationProfile` | profile of a location |
 
 Messages carry at most 500 ids (`api_models.MAX_IDS`); `count` gives the total.
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from ocelescope_backend.app.dependencies import ApiOcel, ApiSession
 from pydantic import BaseModel
 
+from ocelescope_module_location_based_ocpm import visit_jobs
 from ocelescope_module_location_based_ocpm.api_models import Message
 from ocelescope_module_location_based_ocpm.configuration_routes import (
     OcelVersion,
@@ -47,7 +48,7 @@ class SettingsResult(BaseModel):
 
 @router.get("/{ocel_id}/settings", operation_id="getSettings")
 def get_settings(ocel_id: str, state: State) -> SettingsState:
-    """The settings bar of a log: level, transformations as processing operations, Locations: low | high."""
+    """The settings bar of a log: level, transformations as processing operations, Locations: low | high, visits."""
     return settings_state(state.configs.get(ocel_id), state.settings.get(ocel_id))
 
 
@@ -65,7 +66,8 @@ def update_settings(
 
     The settings are stored per log (`GlobalSettings`), not in the configuration. The log is derived with the
     change right away (or taken from the cache), so blocking errors show at the bar and the pages open without
-    waiting; with errors nothing changes.
+    waiting; with errors nothing changes. Locations and the visit settings need no new derivation; the visits are
+    computed again in the background (`visit_jobs.schedule`).
 
     Raises:
         HTTPException: 409 if no configuration is applied; 422 for Locations: high without high-level locations.
@@ -89,4 +91,5 @@ def update_settings(
         notices = [Message.of(n) for n in result.notices]
         _cache_derivation(state, session, ocel_id, CachedDerivation(key=key, derivation=result), ocel_version, view_id)
     state.settings[ocel_id] = new_settings
+    visit_jobs.schedule(state, ocel_id)
     return SettingsResult(applied=True, settings=settings_state(config, new_settings), notices=notices)

@@ -4,11 +4,11 @@
 // Documented in docs/pages/directly-follows-graph.md, section "Settings".
 import { ActionIcon, Button, Chip, Group, SegmentedControl, Slider, Switch, Text, Tooltip } from "@mantine/core";
 import { ArrowDownIcon, ArrowRightIcon, InfoIcon, MinusIcon, PlusIcon, RotateCcwIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { DfgEventCategory, DirectlyFollowsGraph } from "../api/locationBasedOcpm";
 import type { ArcLabel, Direction, PaperRatio } from "../lib/dfgLayout";
 import { num } from "../lib/format";
-import { DEFAULT_STATE, type DfgState, INFO } from "./DfgSettings";
+import { DEFAULT_STATE, type DfgState, INFO, withCategories } from "./DfgSettings";
 
 /**
  * A sheet of paper as a small outlined rectangle (ratio 1 : √2), upright or lying, with "A4" next to it; the label of
@@ -171,6 +171,7 @@ const DisplayArcs = ({
  * @param pending, onApplyNow Whether changed settings wait for the recalculation (2 s after the last change); applies
  *   them at once.
  * @param sidebarHidden, onToggleSidebar Whether the sidebar is hidden; shows or hides it.
+ * @param nodesSwitch The switch between the activity graph and the location graph (left).
  */
 export const DfgToolbar = ({
   graph,
@@ -180,6 +181,7 @@ export const DfgToolbar = ({
   onApplyNow,
   sidebarHidden,
   onToggleSidebar,
+  nodesSwitch,
 }: {
   graph: DirectlyFollowsGraph;
   state: DfgState;
@@ -188,13 +190,19 @@ export const DfgToolbar = ({
   onApplyNow: () => void;
   sidebarHidden: boolean;
   onToggleSidebar: () => void;
+  /** The switch "Nodes: activities | locations", left of the event categories. */
+  nodesSwitch?: ReactNode;
 }) => (
   <Group justify="space-between" gap={8} wrap="wrap">
-    <CategoryChips
-      categories={graph.event_categories ?? []}
-      excluded={state.excludedCategories}
-      onChange={(excludedCategories) => setState((s) => ({ ...s, excludedCategories }))}
-    />
+    <Group gap={8} wrap="wrap">
+      {nodesSwitch}
+      {/* Location graphs have no events, so no event categories (all chips would be empty). */}
+      {(graph.event_categories ?? []).some((c) => c.events > 0) && <CategoryChips
+        categories={graph.event_categories ?? []}
+        excluded={state.excludedCategories}
+        onChange={(excludedCategories) => setState((s) => withCategories(s, excludedCategories, graph.activity_options ?? []))}
+      />}
+    </Group>
     <Group gap={8} wrap="wrap">
       <Tooltip label={INFO.arcLabel} multiline w={260} withinPortal>
         <SegmentedControl

@@ -8,7 +8,7 @@ import { applyArcSettings } from "../lib/dfgView";
 import { errorText } from "../lib/errors";
 import { num } from "../lib/format";
 import { usePageState } from "../lib/pageState";
-import { arcSettings, type DfgState, toRequest } from "./DfgSettings";
+import { arcSettings, type DfgState, type DfgNodes, toRequest } from "./DfgSettings";
 
 /** What is saved: the model (Ocelescope's DFG resource) or the log (a new OCEL). */
 export type SaveKind = "model" | "log";
@@ -51,11 +51,14 @@ export const DfgSave = ({
   base,
   applied,
   pending,
+  nodes = "activities",
 }: {
   ocelId: string;
   base: DirectlyFollowsGraph;
   applied: DfgState;
   pending: boolean;
+  /** Nodes of the graph; the log can only be saved from the activity graph. */
+  nodes?: Exclude<DfgNodes, "visits">;
 }) => {
   // Kept with the page (per log), like the rest of the sidebar.
   const [kind, setKind] = usePageState<SaveKind>(`dfg.save.kind.${ocelId}`, "model");
@@ -73,7 +76,7 @@ export const DfgSave = ({
       const saved = await saveDirectlyFollowsGraph(ocelId, {
         kind,
         name: name.trim() || defaultName,
-        request: toRequest(applied),
+        request: toRequest(applied, nodes),
         arcs: kind === "model" ? arcsToSave(base, applied, version) : [],
         activities: kind === "log" && version === "displayed" ? drawn.activities.map((a) => a.activity) : null,
       });
@@ -106,7 +109,7 @@ export const DfgSave = ({
           onChange={(v) => setKind(v as SaveKind)}
           data={[
             { value: "model", label: "Model" },
-            { value: "log", label: "Log" },
+            { value: "log", label: "Log", disabled: nodes !== "activities" },
           ]}
         />
         <SegmentedControl

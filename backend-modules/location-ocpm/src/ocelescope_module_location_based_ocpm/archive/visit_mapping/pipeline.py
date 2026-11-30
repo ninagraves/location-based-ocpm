@@ -17,7 +17,8 @@ from collections.abc import Collection, Sequence
 import polars as pl
 
 from ...visit_mapping.pipeline import MappingAnalysis, derive_mapping_set
-from ...visit_mapping.strategies import StrategyLike
+from ...visit_mapping.strategies import LocalStrategy, StrategyLike
+from ...visit_mapping.sweep import later_wins
 from .metrics import MappingMetrics, mapping_metrics
 from .strategies import domain_knowledge
 
@@ -73,7 +74,8 @@ def compare_strategies(
         pooled metrics), and the analyses by strategy name.
     """
     if strategies is None:
-        strategies = ("S1", "S2", "S3", "S4", "S5", domain_knowledge())
+        # S4 as it was when the metrics were archived ("later wins"; S4 became "no vehicle absorption" on 2026-11-29).
+        strategies = ("S1", "S2", "S3", LocalStrategy(later_wins, "S4 later wins"), "S5", domain_knowledge())
     analyses = {}
     tables = []
     for strategy in strategies:

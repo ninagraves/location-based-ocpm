@@ -29,6 +29,8 @@ import {
   type LaidOutArc,
   type Layout,
   layoutGraph,
+  BADGE,
+  type NodeDecoration,
   type PaperRatio,
   reduceLayout,
   SIZES,
@@ -63,6 +65,9 @@ const activityTooltip = (d: ActivityNodeData) => (
         {t.objectType}{t.selected ? "" : " (not selected)"}: {num(t.events)} events, {num(t.objects)} objects
       </Text>
     ))}
+    {(d.statHover ?? []).map((line) => (
+      <Text size="xs" key={line}>{line}</Text>
+    ))}
     <Text size="xs" c="dimmed">Right click: copy the name · double click: deselect it for every object type</Text>
   </Stack>
 );
@@ -80,7 +85,8 @@ const ActivityNode = memo(({ data }: NodeProps<Node<NodeData>>) => {
           padding: `${SIZES.padY}px ${SIZES.padX}px`,
           border: "1px solid var(--mantine-color-gray-7)",
           borderRadius: 4,
-          background: "var(--mantine-color-body)",
+          background: d.fill ?? "var(--mantine-color-body)",
+          color: d.fill ? (d.dark ? "#ffffff" : "#000000") : undefined,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
@@ -99,6 +105,23 @@ const ActivityNode = memo(({ data }: NodeProps<Node<NodeData>>) => {
           <Box style={{ fontSize: SIZES.frequencyFont, lineHeight: `${SIZES.frequencyFont + 3}px`, opacity: 0.7, marginRight: circles.length ? SIZES.circleGap : 0 }}>
             {num(d.events)}
           </Box>
+          {(d.badges ?? []).map((letter) => (
+            <Box
+              key={letter}
+              component="span"
+              style={{
+                fontSize: BADGE.font,
+                lineHeight: "11px",
+                padding: `0 ${BADGE.pad}px`,
+                borderRadius: 2,
+                marginLeft: BADGE.gap,
+                // Readable on white and on the pale heatmap fills.
+                background: d.dark ? "rgba(255, 255, 255, 0.3)" : "rgba(0, 0, 0, 0.08)",
+              }}
+            >
+              {letter}
+            </Box>
+          ))}
           {circles.map((t) => (
             <Tooltip key={t.objectType} label={`${t.objectType}: ${num(t.events)} of ${num(d.events)} events, ${num(t.objects)} objects`} withinPortal>
               <Box
@@ -114,6 +137,9 @@ const ActivityNode = memo(({ data }: NodeProps<Node<NodeData>>) => {
             </Tooltip>
           ))}
         </Group>
+        {d.stat && (
+          <Box style={{ fontSize: SIZES.frequencyFont, lineHeight: `${SIZES.frequencyFont + 3}px`, opacity: 0.8, whiteSpace: "nowrap" }}>{d.stat}</Box>
+        )}
       </Box>
     </Tooltip>
   );
@@ -391,9 +417,14 @@ const DownloadMenu = ({ drawing, fileName }: { drawing: () => Drawing; fileName:
  * @param height Height of the drawing area in pixels.
  * @param onRemoveArc Called when the user double-clicks an arc (to remove it).
  * @param onDeselectActivity Called when the user double-clicks an activity node (to deselect it for all types).
+ * @param onSelectActivity Called when the user clicks an activity node (location graph: select the location).
+ * @param selectedActivity The selected node, outlined in pink.
  * @param fileName Name of a downloaded image, without extension.
  * @param keepLayout Reuse the current layout if the new graph only lacks arcs (`reduceLayout`; set when only arcs were
  *   removed by hand, Nina 2026-11-17): nodes and arcs stay where they are, dragged nodes too.
+ * @param decorate Lines of medians and kind badges of the location nodes (`lib/nodeDecoration.ts`); changes with
+ *   `decorationKey`, which a new layout is made for.
+ * @param fills Heatmap fill per node (`nodeFills`; no new layout).
  * @param stateKey Where the layout, the dragged positions and zoom and pan are kept (e.g. `dfg.view.<log id>`), so that
  *   the graph looks as it was left when the page opens again with the same graph (`lib/keptView.ts`); none: not kept.
  */
@@ -408,9 +439,14 @@ export const DfgGraph = ({
   height,
   onRemoveArc,
   onDeselectActivity,
+  onSelectActivity,
+  selectedActivity,
   fileName = "directly-follows-graph",
   keepLayout = false,
   stateKey,
+  decorate,
+  decorationKey = "",
+  fills,
 }: {
   graph: DirectlyFollowsGraph;
   colours: Map<string, string>;
@@ -422,20 +458,25 @@ export const DfgGraph = ({
   height: number;
   onRemoveArc?: (arc: LaidOutArc) => void;
   onDeselectActivity?: (activity: string) => void;
+  onSelectActivity?: (activity: string) => void;
+  selectedActivity?: string | null;
   fileName?: string;
   keepLayout?: boolean;
   stateKey?: string;
+  decorate?: NodeDecoration;
+  decorationKey?: string;
+  fills?: Map<string, { fill: string; dark: boolean }>;
 }) => {
   // The layout kept when the page was left, if it was made for the same graph and look settings.
-  const inputs = [graph, direction, arcLabel, compact, paper];
+  const inputs = [graph, direction, arcLabel, compact, paper, decorationKey];
   const keptLayout = () => {
     const kept = stateKey ? recall<{ inputs: unknown[]; layout: Layout }>(`${stateKey}.layout`) : undefined;
     return kept && sameInputs(kept.inputs, inputs) ? kept.layout : null;
   };
   const [layout, setLayoutState] = useState<Layout | null>(keptLayout);
   const [error, setError] = useState<string | null>(null);
-  const current = useRef<{ layout: Layout | null; direction: Direction; arcLabel: ArcLabel; compact: boolean; paper: PaperRatio } | null>(
-    layout ? { layout, direction, arcLabel, compact, paper } : null,
+  const current = useRef<{ layout: Layout | null; direction: Direction; arcLabel: ArcLabel; compact: boolean; paper: PaperRatio; decorationKey: string } | null>(
+    layout ? { layout, direction, arcLabel, compact, paper, decorationKey } : null,
   );
   const setLayout = (next: Layout) => {
     if (stateKey) keep(`${stateKey}.layout`, { inputs, layout: next });
@@ -446,24 +487,24 @@ export const DfgGraph = ({
     setError(null);
     const kept = keptLayout();
     if (kept) {
-      current.current = { layout: kept, direction, arcLabel, compact, paper };
+      current.current = { layout: kept, direction, arcLabel, compact, paper, decorationKey };
       setLayoutState(kept);
       return;
     }
     // Only arcs removed (same look settings): drop them from the current layout instead of a new ELK run.
     const previous = current.current;
-    if (keepLayout && previous?.layout && previous.direction === direction && previous.arcLabel === arcLabel && previous.compact === compact && previous.paper === paper) {
+    if (keepLayout && previous?.layout && previous.decorationKey === decorationKey && previous.direction === direction && previous.arcLabel === arcLabel && previous.compact === compact && previous.paper === paper) {
       const reduced = reduceLayout(previous.layout, graph);
       if (reduced) {
-        current.current = { layout: reduced, direction, arcLabel, compact, paper };
+        current.current = { layout: reduced, direction, arcLabel, compact, paper, decorationKey };
         setLayout(reduced);
         return;
       }
     }
-    layoutGraph(graph, direction, arcLabel, compact, paper).then(
+    layoutGraph(graph, direction, arcLabel, compact, paper, decorate).then(
       (result) => {
         if (cancelled) return;
-        current.current = { layout: result, direction, arcLabel, compact, paper };
+        current.current = { layout: result, direction, arcLabel, compact, paper, decorationKey };
         setLayout(result);
       },
       (err: unknown) => !cancelled && setError(String(err)),
@@ -473,7 +514,7 @@ export const DfgGraph = ({
     };
     // keepLayout is read when the graph changes, not a reason to lay out again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph, direction, arcLabel, compact, paper]);
+  }, [graph, direction, arcLabel, compact, paper, decorationKey]);
   const flow = useMemo(() => (layout ? toFlow(layout, colours, onRemoveArc) : null), [layout, colours, onRemoveArc]);
   // Dragged node positions, kept per layout generation: a new ELK run (a setting changed) starts from its own
   // positions; a reduced layout (arcs removed by hand) keeps them.
@@ -490,13 +531,24 @@ export const DfgGraph = ({
   const { skipFit, ...viewport } = useKeptViewport(`${stateKey}.viewport`, generation);
   const nodes = useMemo(() => {
     const flowNodes = flow?.nodes ?? [];
-    if (dragged.generation !== generation) return flowNodes;
+    // The selected node (location graph) gets a pink outline.
+    // Heatmap fills (no new layout) go into the node data, so that the downloads have them too.
+    const mark = (n: Node<NodeData>) => {
+      const d = n.data as NodeData;
+      const fill = d.kind === "activity" ? fills?.get(d.activity) : undefined;
+      const filled = d.kind === "activity" && (fill || (d as ActivityNodeData).fill)
+        ? { ...n, data: { ...d, fill: fill?.fill, dark: fill?.dark } as NodeData }
+        : n;
+      const selected = selectedActivity != null && d.kind === "activity" && d.activity === selectedActivity;
+      return selected ? { ...filled, style: { ...filled.style, outline: "3px solid #CE108A", outlineOffset: 2, borderRadius: 4 } } : filled;
+    };
+    if (dragged.generation !== generation) return flowNodes.map(mark);
     // Keep React Flow's state of a node (position, measured size), with the data of the current layout.
     return flowNodes.map((n) => {
       const kept = dragged.nodes.get(n.id);
-      return kept ? { ...kept, data: n.data } : n;
+      return mark(kept ? { ...kept, data: n.data, style: n.style } : n);
     });
-  }, [dragged, flow, generation]);
+  }, [dragged, flow, generation, selectedActivity, fills]);
   const onNodesChange = useCallback(
     (changes: NodeChange<Node<NodeData>>[]) =>
       setDragged(() => ({ generation, nodes: new Map(applyNodeChanges(changes, nodes).map((n) => [n.id, n])) })),
@@ -575,6 +627,11 @@ export const DfgGraph = ({
             event.preventDefault();
             const data = edge.data as ArcData | undefined;
             if (data) onRemoveArc?.(data);
+          }}
+          // A click on an activity selects it where the page offers that (location graph).
+          onNodeClick={(_event, node) => {
+            const data = node.data as NodeData;
+            if (data.kind === "activity") onSelectActivity?.(data.activity);
           }}
           // Double click on an activity deselects it for every object type (Nina, 2026-11-19); no zoom on double click.
           zoomOnDoubleClick={false}

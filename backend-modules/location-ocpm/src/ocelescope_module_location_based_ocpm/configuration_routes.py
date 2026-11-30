@@ -96,8 +96,8 @@ def _cache_derivation(
     ocel_version: OcelVersion = "filtered",
     view_id: str | None = None,
 ) -> None:
-    """Make a derivation the current one of a log (`ModuleState.remember`) and start the `ON_DERIVED` hooks in the
-    background.
+    """Make a derivation the current one of a log (`ModuleState.remember`) and start the `ON_DERIVED` hooks and the
+    visits (`visit_jobs.schedule`) in the background.
 
     Args:
         state: The module state.
@@ -115,6 +115,9 @@ def _cache_derivation(
 
     for hook in ON_DERIVED:
         threading.Thread(target=hook, args=(ocel_id, opener, cached), daemon=True).start()
+    from ocelescope_module_location_based_ocpm import visit_jobs
+
+    visit_jobs.schedule(state, ocel_id, cached)
 
 
 def get_state(session: ApiSession) -> ModuleState:
@@ -375,12 +378,10 @@ def apply_config(
     The derivation uses the bar's level and processing choice (defaults for a new log: Level 3, transformation
     events are processing operations), not the `level` and `include_transformations` of the body
     (`global_settings.effective_config`). A configuration that cannot be applied leaves the previously applied one in
-    place. If it adds high-level locations to a configuration without them, the bar switches to Locations: high.
+    place. The bar keeps its Locations choice (default low, also with high-level locations; Nina, 2026-11-29); the
+    visits of the new derivation start in the background.
     """
-    previous = state.configs.get(ocel_id)
     settings = state.settings.get(ocel_id) or GlobalSettings()
-    if body.high_level_locations is not None and (previous is None or previous.high_level_locations is None):
-        settings = settings.model_copy(update={"location_mode": "high"})
     effective = effective_config(body, settings)
     result = run_derivation(ocel, effective, state)
     if isinstance(result, list):
@@ -390,6 +391,7 @@ def apply_config(
         return ApplyResult(applied=False, errors=[Message.of(e) for e in result.errors], notices=notices)
     state.configs[ocel_id] = body
     state.settings[ocel_id] = settings
+    state.visit_jobs.pop(ocel_id, None)  # visits of the previous configuration are stale
     key = fingerprint(effective, log_version(session, ocel_id, ocel_version, view_id), state.tables)
     _cache_derivation(state, session, ocel_id, CachedDerivation(key=key, derivation=result), ocel_version, view_id)
     return ApplyResult(applied=True, notices=notices)
